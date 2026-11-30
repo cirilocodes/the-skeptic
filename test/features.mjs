@@ -292,8 +292,8 @@ section('10. Measure precision from the admin page (40 labelled plans, drafts wi
   const r = res.result;
   check('the set is scored when the reviews are done', res.status.state === 'done' && r?.plans === 40, res);
   check('drafts without AI find at least 90% of the repeats', r.recall >= 90, r);
-  check('drafts without AI are at least 80% precise', r.precision >= 80, r);
-  check('drafts without AI raise at most one false flag on 22 clean plans', r.falseFlags <= 1, r);
+  check('drafts without AI are at least 95% precise', r.precision >= 95, r);
+  check('drafts without AI raise no false flag on the 22 clean plans', r.falseFlags === 0, r);
   console.log(`       drafts: precision ${r.precision}%  recall ${r.recall}%  false flags ${r.falseFlags}  misses ${r.misses}`);
   const dash = await R('getInsights', {}, { accountId: 'u1', moduleKey: 'skeptic-dashboard' });
   check('the 40 test plans are scored here, never counted on the dashboard', !(dash.recent || []).some((x) => evalIssues.some((i) => i.key === x.planKey)) && !(dash.needsFullReview || []).some((x) => evalIssues.some((i) => i.key === x.key)), { recent: (dash.recent || []).length, reviews: dash.reviews });
@@ -688,6 +688,40 @@ section('21. Quotes and "what would change the answer" stay faithful');
   const dec = lib.quoteFor({ title: 'DEC-014: No in-house chat; route customers to the service portal', text: 'DEC-014: No in-house chat; route customers to the service portal Decision record. Decided 2 May 2025 by Kofi Mensah, Head of Support: Kestrel Freight will not run its own live chat.' }, 'Kofi Mensah decided in May 2025 that the company would not run its own live chat.');
   check('a page whose title carries a code is quoted from its body too', !/^DEC-014/.test(dec) && /Kofi Mensah/.test(dec), dec);
   check('a "what would change the answer" with an invented number is dropped; a grounded one is kept', !f.revisitWhen.some((r) => /3 days/.test(r)) && f.revisitWhen.some((r) => /support team confirms/.test(r)), f.revisitWhen);
+}
+
+// ------------------------------------------------------------------------------------------------
+section('22. Objections share the plan\'s subject, not its audience');
+{
+  const lib = await import('./.pipeline.mjs');
+  const S = lib.subject;
+  check('the subject is what comes before "for"', S.subjectPart('Live chat for business customers') === 'Live chat');
+  check('and before "between"', S.subjectPart('In-app messaging between customers and drivers') === 'In-app messaging');
+  check('a title with nothing before "for" is used whole', S.subjectPart('For drivers') === 'For drivers');
+  const weekend = await S.planSubject({ type: 'issue', projectKey: 'KF', title: 'Weekend pickup slots for business customers' });
+  check('the audience is not part of the subject', weekend.judged && !weekend.own.some((t) => /business|customer/.test(t)), weekend);
+  check('an item that shares only the audience is not about the plan', !S.sharesSubject('Invoice emails sent twice to business customers. The monthly invoice job ran twice.', weekend));
+  check('an item that shares the subject is', S.sharesSubject('Saturday pickups: weekend pickup slots were tried in 2024', weekend));
+  const chat = await S.planSubject({ type: 'issue', projectKey: 'KF', title: 'Add live chat to the customer app' });
+  check('a topic the team keeps retrying still counts, however common it is in the history', chat.own.includes('live chat') && S.sharesSubject('Live chat in the customer app at night', chat), chat);
+  const msg = await S.planSubject({ type: 'issue', projectKey: 'KF', title: 'In-app messaging between customers and drivers' });
+  check('people messaging each other is not the support live chat', !S.sharesSubject('In-app live chat for customers was abandoned: support could not staff the chat.', msg), msg);
+  const onprem = await S.planSubject({ type: 'issue', projectKey: 'KF', title: 'On-premise version for banks' });
+  check('a true synonym counts ("self-hosted" for "on-premise")', S.sharesSubject('Self-hosted edition for enterprise customers', onprem), onprem);
+  const transcripts = await S.planSubject({ type: 'issue', projectKey: 'KF', title: 'Keep chat transcripts to train a support assistant' });
+  check("a word in an item's title counts more than the same word mentioned in passing", S.subjectScore('Chat transcript retention: legal review', '', transcripts) > S.subjectScore('In-app live chat for customers', 'Tasks: chat transcript storage design', transcripts));
+  const offline = await S.planSubject({ type: 'issue', projectKey: 'KF', title: 'Offline map caching for drivers' });
+  check("another project's item needs two of the plan's own words", !S.sharesSubject('Offline editing in the mobile app: no signal, sync later', offline, { otherProject: true }));
+  check('a project with little history is not judged (nothing is ruled out)', !(await S.planSubject({ type: 'issue', projectKey: 'ZZ', title: 'Live chat' })).judged);
+  // What happened live: a re-draft said "nothing applies", but the earlier draft's open objection on the
+  // audience ("business customers") was carried over and still showed.
+  const wk = { type: 'issue', key: 'KF-162', projectKey: 'KF', title: 'Weekend pickup slots for business customers', text: 'Let business customers book pickups on Saturdays.', sections: [{ n: 1, text: 'Let business customers book pickups on Saturdays.', hash: 'w1' }] };
+  const wkRefs = { I1: { title: 'KF-41: Invoice emails sent twice to business customers', text: 'On 3 June 2025 the monthly invoice job ran twice and every business customer got two invoices.', docId: 'kf41' } };
+  const stale = { state: 'active', objections: [{ id: 'old9', ref: 'I1', docId: 'kf41', sourceTitle: wkRefs.I1.title, sourceQuote: wkRefs.I1.text, claim: 'A past incident on the same topic, KF-41: Invoice emails sent twice to business customers.', sectionHash: 'w1', status: 'open', severity: 'high', score: 9 }] };
+  const redraft = lib.finalize({ runs: [{ assumptions: [], objections: [] }], evidence: { refs: wkRefs, subject: weekend }, target: wk, previous: stale, rules: { findings: [], checks: [] } });
+  check("an earlier draft's objection that only shares the audience is not carried into the next review", !redraft.objections.some((o) => o.id === 'old9'), redraft.objections.map((o) => o.sourceTitle));
+  const row = lib.evalRow({ id: 'x', expect: 'flag', sources: ['DEC-014: No in-house chat; route customers to the service portal'] }, { objections: [{ severity: 'high', sourceTitle: 'DEC-014: No in-house chat; route customers to the service portal' }] });
+  check('scoring matches a decision page whose own name looks like a key (DEC-014)', row.correct === 1, row);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

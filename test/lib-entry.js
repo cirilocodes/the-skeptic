@@ -10,3 +10,4 @@ export { isIncidentType } from '../src/lib/profile';
 export { reviewAdf, shareable } from '../src/lib/notify';
 export { candidatesFrom } from '../src/lib/candidates';
 export { aboutThePlan as aboutThePlanForTest } from '../src/lib/relevance';
+export * as subject from '../src/lib/subject';

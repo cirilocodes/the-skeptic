@@ -185,10 +185,13 @@ export const WEAK = new Set(
 );
 const weakTerm = (t) => t.split('_').every((p) => WEAK.has(p));
 
-// Synonym groups: different words people use for the same idea, so "messaging" finds the old "live chat"
+// Synonym groups: different words people use for the same idea, so "support chat" finds the old "live chat"
 // epic and "rewards" finds "loyalty points". General product vocabulary plus common operations themes.
+// Each group is one idea: a support channel (live chat, a live agent) is not the same as people messaging
+// each other, though both are "chat"; WhatsApp is used for both, so it is in both.
 export const SYNONYMS = [
-  ['chat', 'live chat', 'messaging', 'instant messaging', 'support chat', 'whatsapp', 'live agent'],
+  ['chat', 'live chat', 'support chat', 'live agent', 'chat support', 'whatsapp support'],
+  ['messaging', 'instant messaging', 'in-app messages', 'direct messages', 'whatsapp'],
   ['chatbot', 'bot', 'virtual assistant', 'ai assistant', 'automated replies'],
   ['loyalty', 'rewards', 'reward points', 'points scheme', 'cashback', 'membership perks'],
   ['drone', 'uav', 'unmanned aircraft'],

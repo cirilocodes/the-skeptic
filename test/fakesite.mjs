@@ -145,6 +145,7 @@ export function createSite(opts = {}) {
     if (proj) list = list.filter((i) => proj[1].split(',').map((s) => s.trim()).includes(i.fields.project.key));
     const asg = q.match(/assignee = "([^"]+)"/);
     if (asg) list = list.filter((i) => i.fields.assignee?.accountId === asg[1]);
+    if (/labels not in \(skeptic-eval\)/.test(q)) list = list.filter((i) => !i.fields.labels.includes('skeptic-eval'));
     if (/labels not in \(skeptic-ignore\)/.test(q)) list = list.filter((i) => !i.fields.labels.includes('skeptic-ignore'));
     return list;
   };

@@ -16,6 +16,7 @@ import { computeSeverity } from './severity';
 import { sevRank } from './settings';
 import { weightFor } from './learning';
 import { aboutThePlan } from './relevance';
+import { sharesSubject } from './subject';
 import {
   asList,
   bestSentence,
@@ -407,7 +408,12 @@ export function finalize({ runs, evidence, target, previous, rules, learning, ca
     const unchanged = p.sectionHash && currentHashes.has(p.sectionHash);
     // A kept objection must still pass today's checks: one an earlier review let through from an
     // unrelated project is not carried forward.
-    const stillFits = p.rule || (!SUPPORT_CLAIM.test(p.claim || '') && !NO_PROBLEM(p.claim || '') && !SPECULATION(p.claim || '') && !answeredByPlan(p.claim, p.sourceTitle, `${target.title}\n${target.text || ''}`) && aboutThePlan({ title: p.sourceTitle || '', text: (refs[p.ref]?.docId === p.docId ? refs[p.ref]?.text : '') || p.sourceQuote || '' }, target) && !OWNER_CLAIM.test(p.claim || '') && !WORKLOAD_CLAIM.test(p.claim || ''));
+    const keptText = (refs[p.ref]?.docId === p.docId ? refs[p.ref]?.text : '') || p.sourceQuote || '';
+    const keptKey = (String(p.sourceTitle || '').match(/^([A-Z][A-Z0-9_]+)-\d+:/) || [])[1];
+    // ...and share the plan's subject, as a fresh draft objection must (subject.js): an earlier draft's
+    // objection that today's rules would not raise is not kept alive by carry-over.
+    const sharesNow = sharesSubject(`${p.sourceTitle || ''}\n${keptText}`, evidence?.subject, { otherProject: !!keptKey && !!target.projectKey && keptKey !== target.projectKey });
+    const stillFits = p.rule || (!SUPPORT_CLAIM.test(p.claim || '') && !NO_PROBLEM(p.claim || '') && !SPECULATION(p.claim || '') && !answeredByPlan(p.claim, p.sourceTitle, `${target.title}\n${target.text || ''}`) && aboutThePlan({ title: p.sourceTitle || '', text: keptText }, target) && sharesNow && !OWNER_CLAIM.test(p.claim || '') && !WORKLOAD_CLAIM.test(p.claim || ''));
     if (unchanged && !p.rule && stillFits) merged.push({ ...p, carriedOver: true });
     else if (p.status !== 'resolved') droppedByChange += 1;
   }

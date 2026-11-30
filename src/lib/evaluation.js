@@ -8,11 +8,14 @@
 import { sevRank } from './settings';
 
 const stripKey = (title) => String(title || '').replace(/^[A-Z][A-Z0-9_]+-\d+:\s*/, '');
+// A Confluence decision record can itself be named like a key ("DEC-014: No in-house chat"), so a source
+// matches its label with or without the key-shaped prefix.
+const named = (sources, title) => (sources || []).includes(String(title || '')) || (sources || []).includes(stripKey(title));
 
 export function evalRow(plan, review) {
   if (!review) return { id: plan.id, expect: plan.expect, status: 'no review yet' };
   const serious = (review.objections || []).filter((o) => sevRank(o.severity) >= sevRank('medium'));
-  const correct = serious.filter((o) => (plan.rule ? o.sourceKind === 'check' && (!o.rule || o.rule === plan.rule) : plan.expect === 'flag' && (plan.sources || []).includes(stripKey(o.sourceTitle)))).length;
+  const correct = serious.filter((o) => (plan.rule ? o.sourceKind === 'check' && (!o.rule || o.rule === plan.rule) : plan.expect === 'flag' && named(plan.sources, o.sourceTitle))).length;
   return { id: plan.id, expect: plan.expect, flagged: serious.length > 0, serious: serious.length, correct, readyMs: review.timing?.readyMs ?? null, channel: review.channel };
 }
 

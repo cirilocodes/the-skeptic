@@ -247,7 +247,7 @@ async function evalRun(job, settings, scope) {
   // A full review (from automation or chat) is better evidence than a draft: keep it.
   if (!existing || existing.planHash !== target.hash || existing.draft) {
     const { pack } = await buildPack({ reader, target, settings, scope, siteUrl, reuse: false });
-    await saveDraft({ target, pack, requestedBy: job.accountId, settings, silent: true });
+    await saveDraft({ target, pack, requestedBy: job.accountId, settings, silent: true, fresh: true });
   }
   await kvs.set(`eval:done:${job.key}`, 1, { ttl: { value: 1, unit: 'DAYS' } });
   return { key: job.key };

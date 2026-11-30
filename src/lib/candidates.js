@@ -6,6 +6,7 @@
 //     review from them, clearly labelled, so a plan is never left with an empty panel.
 // Drafts go through the same pipeline as agent output: citation check, severity, carry-over.
 import { aboutThePlan, sameProject } from './relevance';
+import { sharesSubject, subjectScore } from './subject';
 import { strongMatch } from './radar';
 import { bestSentence, clip, plural, sentencesOf } from './text';
 
@@ -29,20 +30,25 @@ function whyFor(ref, item, target) {
   return name && w.toLowerCase().startsWith(name.toLowerCase()) && w.length > name.length + 15 ? w.slice(name.length).replace(/^[\s:.,;-]+/, '') : why;
 }
 
-// Items from the plan's own project count on an ordinary match. Items from other projects share fewer
-// people and less context, so they need a phrase match or three informative words to make a draft.
-const fitFor = (target, refs) => (item) => {
+// Every item must share the plan's subject: a word or phrase from its title before any "for" (subject.js),
+// not just its audience ("business customers"). Items from the plan's own project then count on an
+// ordinary match; items from other projects share fewer people and less context, so they also need a
+// phrase match or three informative words.
+const fitFor = (target, refs, subject) => (item) => {
   if (!strongMatch(item)) return false;
-  const key = item.key || '';
-  const local = !!key && (target?.projectKey ? String(key).startsWith(`${target.projectKey}-`) : sameProject({ key }, target));
-  if (local) return true;
   const ref = refs?.[item.ref] || {};
+  const key = item.key || '';
+  const text = `${ref.title || item.title || ''}\n${ref.text || item.description || ''}`;
+  const local = !!key && (target?.projectKey ? String(key).startsWith(`${target.projectKey}-`) : sameProject({ key }, target));
+  // A Confluence page has no key: it is the organisation's shared record, not another team's ticket.
+  if (!sharesSubject(text, subject, { otherProject: !!key && !local })) return false;
+  if (local) return true;
   return aboutThePlan({ title: ref.title || (key ? `${key}: ${item.title || ''}` : item.title || ''), text: ref.text || item.description || '' }, target);
 };
 const localFirst = (target, list) =>
   [...(list || [])].sort((a, b) => Number(String(b.key || '').startsWith(`${target?.projectKey}-`)) - Number(String(a.key || '').startsWith(`${target?.projectKey}-`)));
 
-export function candidatesFrom(pack, target, max = 5) {
+export function candidatesFrom(pack, target, max = 5, subject = pack.subject) {
   const v = pack.agentView || pack;
   const refs = pack.refs || {};
   const out = [];
@@ -63,12 +69,19 @@ export function candidatesFrom(pack, target, max = 5) {
               : `An open risk on the same topic is still unresolved, ${title}${why ? `: ${why}` : '.'}`;
     out.push({ ref: item.ref, kind, why, claim: clip(claim, 380), owner: ref.owner || '' });
   };
-  const fits = fitFor(target, refs);
+  const fits = fitFor(target, refs, subject);
   for (const e of localFirst(target, v.pastPlans)) if (e.outcome === 'abandoned' && fits(e)) push('abandoned', e);
   for (const l of v.acceptedRisksThatHappened || []) push('ledger', l);
   for (const i of localFirst(target, v.incidents)) if (fits(i)) push('incident', i);
   for (const p of v.confluencePages || []) if (p.decisionOrRetro && fits(p)) push('decision', p);
   for (const r of localFirst(target, v.openRisks)) if (fits(r)) push('risk', r);
+  // Strongest first: by how closely each item shares the plan's subject, weighted by rarity and by whether
+  // the shared words are in the item's title (kind breaks ties), so the few objections a draft keeps are
+  // the closest precedents, not whichever kind happens to be listed first.
+  if (subject?.terms?.length && out.length > 1) {
+    const scored = out.map((c, i) => ({ c, i, s: c.kind === 'ledger' ? Infinity : subjectScore(refs[c.ref]?.title || '', refs[c.ref]?.text || '', subject) }));
+    out.splice(0, out.length, ...scored.sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.c));
+  }
   return out.slice(0, max);
 }
 

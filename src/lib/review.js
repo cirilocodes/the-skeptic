@@ -13,6 +13,7 @@ import { listLedger } from './ledger';
 import { notifyReview } from './notify';
 import { finalize } from './pipeline';
 import { candidatesFrom, draftRun, forAgent } from './candidates';
+import { planSubject } from './subject';
 import { runRules } from './rules';
 import { blockingObjections, getEvidence, getProgress, getRadar, getReview, listOutcomeRecords, recordTiming, saveEvidence, saveRadar, saveReviewRecord, setProgress } from './store';
 import { clip, plural } from './text';
@@ -53,7 +54,8 @@ export async function buildPack({ reader, target, searchTerms = '', settings, sc
   const sections = changedSections(target, previous);
   const anyChanged = sections.some((s) => s.changed);
   const { refs, coverage, ...lists } = evidence;
-  const candidates = candidatesFrom({ refs, agentView: lists }, target);
+  const subject = await planSubject(target);
+  const candidates = candidatesFrom({ refs, agentView: lists }, target, 5, subject);
 
   const agentView = {
     plan: {
@@ -98,6 +100,7 @@ export async function buildPack({ reader, target, searchTerms = '', settings, sc
     rules,
     coverage,
     candidates: candidates.map((c) => c.ref),
+    subject,
     readMode: reader.mode,
     accountId: reader.accountId || null,
     gatheredAt: new Date().toISOString(),
@@ -133,8 +136,10 @@ export function stageDurations(stagesAt, endIso) {
 }
 
 // A review written by code alone, from the strongest precedents in the evidence pack.
-export async function saveDraft({ target, pack, requestedBy, settings, silent = false }) {
-  return saveFromRuns({ target, pack, runs: [draftRun(pack, target)], requestedBy, channel: 'draft', settings, silent });
+// fresh: ignore the plan's previous review (nothing carried over). The precision test uses it so a run
+// measures today's code, not objections kept from an earlier run.
+export async function saveDraft({ target, pack, requestedBy, settings, silent = false, fresh = false }) {
+  return saveFromRuns({ target, pack, runs: [draftRun(pack, target)], requestedBy, channel: 'draft', settings, silent, fresh });
 }
 
 const trimHistory = (r) => ({
@@ -143,10 +148,10 @@ const trimHistory = (r) => ({
   objections: (r.objections || []).map((o) => ({ claim: clip(o.claim, 200), severity: o.severity, status: o.status, resolution: o.resolution?.type || null })),
 });
 
-export async function saveFromRuns({ target, pack, runs, requestedBy, channel, settings, silent = false }) {
+export async function saveFromRuns({ target, pack, runs, requestedBy, channel, settings, silent = false, fresh = false }) {
   const tk = tkey(target);
   await setProgress(tk, 'verify');
-  const [previous, outcomes] = await Promise.all([getReview(tk), listOutcomeRecords()]);
+  const [previous, outcomes] = await Promise.all([fresh ? null : getReview(tk), listOutcomeRecords()]);
   const calibration = computeCalibration(outcomes);
   const learning = await learningFor(Object.values(pack.refs || {}).map((r) => r.docId));
   const result = finalize({ runs, evidence: pack, target, previous, rules: pack.rules, learning, calibration });
