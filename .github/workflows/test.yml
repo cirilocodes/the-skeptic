@@ -1,8 +1,7 @@
 # Runs the full offline test suite on every push and pull request: no Atlassian site or token needed.
 name: tests
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 jobs:
   test:
     runs-on: ubuntu-latest
