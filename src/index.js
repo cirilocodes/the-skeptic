@@ -18,6 +18,7 @@ import { ago, clearErrors, countJob, getHealth, markSeen, recordError } from './
 import { appClient, client, json, JSON_HEADERS, userClientOrNull } from './lib/http';
 import { summariseReviews } from './lib/insights';
 import { enqueue, enqueueMany, ensureIndexStarted, EVAL_LABEL, FINALIZE_AFTER_S, runJob, startBackfill } from './lib/jobs';
+import { ageNote, draftIsStale, refreshReview } from './lib/freshness';
 import { evalPlans, FREEZE } from './lib/evalset';
 import { DEMOS, demoOwnerOf, getDemoStatus, setDemoStatus } from './lib/demo/loader';
 import { computeCalibration, recordSignal } from './lib/learning';
@@ -220,7 +221,7 @@ export async function getReviewAction(payload, context) {
   } catch {
     return { error: "You don't have access to that plan." };
   }
-  const stored = await getReview(tkey(target));
+  const stored = await currentReview(target);
   if (!stored) return { plan: target.label, review: null, note: 'No Skeptic review yet. Run find-evidence, then save-review.' };
   const review = await reviewForViewer(stored, reader);
   return {
@@ -253,7 +254,7 @@ export async function gateStatus(payload, context) {
     return { error: "You don't have access to that work item, or it doesn't exist." };
   }
   const { settings, scope } = await scopeNow();
-  const [stored, radar] = await Promise.all([getReview(tkey(target)), getRadar(target.id)]);
+  const [stored, radar] = await Promise.all([currentReview(target), getRadar(target.id)]);
   const review = stored ? await reviewForViewer(stored, reader) : null;
   const blocking = blockingObjections(review, settings.gateMinSeverity);
   const verdict = target.type === 'issue' ? await gateVerdict(String(target.id), target, settings, scope, stored) : { state: review?.override ? 'overridden' : blocking.length ? 'blocked' : 'clear' };
@@ -362,7 +363,7 @@ export async function respondToObjection(payload, context) {
     return { error: "You don't have access to that plan." };
   }
   if (!(await userCanEdit(target, accountId))) return { error: 'You need permission to edit this plan to respond to its objections.' };
-  const review = await getReview(tkey(target));
+  const review = await currentReview(target);
   if (!review) return { error: 'There is no Skeptic review on this plan yet.' };
   const o = findObjection(review, payload.objection);
   if (!o) return { error: `No objection ${payload.objection}. Use the number from get-review.` };
@@ -403,6 +404,27 @@ export async function respondToObjection(payload, context) {
 // ---------------------------------------------------------------------------
 const resolver = new Resolver();
 
+// Every saved review is checked against today's rules before it is shown, used by the gate or given to
+// Rovo (freshness.js): objections older rules let through stop blocking, and an old or outdated draft is
+// written again in the background (at most once an hour per plan).
+async function currentReview(target, tk = tkey(target), viewer = null) {
+  const stored = await getReview(tk);
+  if (!stored) return stored;
+  const { review, changed } = refreshReview(stored, target);
+  if (changed) await saveReviewRecord(review);
+  if (target.type === 'issue' && target.statusCategory !== 'done' && draftIsStale(review)) {
+    const flag = `redraft:${tk}`;
+    if (!(await kvs.get(flag).catch(() => null))) {
+      await kvs.set(flag, 1, { ttl: { value: 1, unit: 'HOURS' } }).catch(() => {});
+      // Read as the person the draft was first read as; for an older draft that didn't record it (a demo
+      // plan has no owner), as the person looking at it now, whose view is already limited to what they can see.
+      await enqueue({ type: 'redraft', id: tk, owner: review.readAs || viewer || null });
+    }
+  }
+  return review;
+}
+
+
 async function isProjectAdmin(target) {
   if (target?.type !== 'issue') return false;
   try {
@@ -428,7 +450,7 @@ async function panelView(context, reviewIn) {
   const { target } = await contextTarget(context);
   const tk = tkey(target);
   const [review0, settings, profile, progress, radar, canEdit, admin, meta, timing] = await Promise.all([
-    reviewIn === undefined ? getReview(tk) : reviewIn,
+    reviewIn === undefined ? currentReview(target, tk, context.accountId) : reviewIn,
     getSettings(),
     getProfile(),
     getProgress(tk),
@@ -462,6 +484,9 @@ async function panelView(context, reviewIn) {
     automationReady: !!settings.automationReady,
     approversConfigured: (settings.approvers || []).length > 0,
     planChangedSinceReview: !!(review && review.planHash && review.planHash !== target.hash),
+    // freshness.js: objections withdrawn because today's checks would not raise them, and an old full review.
+    withdrawn: (review?.withdrawn || []).slice(-5).map((w) => ({ claim: clip(w.claim, 160), severity: w.severity, sourceTitle: w.sourceTitle || '', reason: w.reason })),
+    ageNote: ageNote(review),
     stages: STAGES,
     progress: fresh ? progress : null,
     // Typical time to a result, from recent reviews on this channel ("about 30 s left").
@@ -512,7 +537,7 @@ export function glanceOf(review, settings) {
 async function editableReview(context) {
   const { target, c, siteUrl } = await contextTarget(context);
   if (!(await userCanEdit(target, context.accountId))) throw new Error('You need permission to edit this plan to change the Skeptic ledger.');
-  const review = await getReview(tkey(target));
+  const review = await currentReview(target);
   if (!review) throw new Error('There is no Skeptic review here yet.');
   return { review, target, c, siteUrl };
 }
@@ -522,7 +547,7 @@ resolver.define('getPanel', async ({ context }) => panelView(context));
 // The sidebar glance: the status only, cheap to load on every work item.
 resolver.define('getGlance', async ({ context }) => {
   const { target } = await contextTarget(context);
-  const [stored, settings, radar] = await Promise.all([getReview(tkey(target)), getSettings(), target.type === 'issue' ? getRadar(target.id) : null]);
+  const [stored, settings, radar] = await Promise.all([currentReview(target, tkey(target), context.accountId), getSettings(), target.type === 'issue' ? getRadar(target.id) : null]);
   const review = stored ? await reviewForViewer(stored, { c: client('user'), mode: 'user' }) : null;
   const g = glanceOf(review, settings);
   const top = (review?.objections || []).filter((o) => o.status !== 'resolved').slice(0, 2).map((o) => ({ severity: o.severity, claim: clip(o.claim, 140) }));
@@ -605,7 +630,7 @@ resolver.define('reopen', async ({ payload, context }) => {
 
 resolver.define('decide', async ({ payload, context }) => {
   const { target } = await contextTarget(context);
-  const review = await getReview(tkey(target));
+  const review = await currentReview(target);
   const o = (review?.objections || []).find((x) => x.id === payload.id);
   if (!o) throw new Error('Objection not found.');
   const settings = await getSettings();
@@ -624,7 +649,7 @@ resolver.define('decide', async ({ payload, context }) => {
 
 resolver.define('override', async ({ payload, context }) => {
   const { target, c } = await contextTarget(context);
-  const review = await getReview(tkey(target));
+  const review = await currentReview(target);
   if (!review) throw new Error('There is no Skeptic review here yet.');
   let result;
   try {
@@ -1127,7 +1152,7 @@ export async function bylineProps(payload) {
 // relabelling (skeptic-ignore) or retyping a plan is not a way around the gate. An override clears it.
 // ---------------------------------------------------------------------------
 export async function gateVerdict(issueId, target, settings, scope, stored) {
-  const review = stored === undefined ? await getReview(String(issueId)) : stored;
+  const review = stored === undefined ? (target ? await currentReview({ type: 'issue', ...target }, String(issueId)) : await getReview(String(issueId))) : stored;
   if (review?.override) return { ok: true, state: 'overridden', review };
   const gated = inScope(target, scope);
   if (gated && settings.requireFullReview && (!review || review.draft))

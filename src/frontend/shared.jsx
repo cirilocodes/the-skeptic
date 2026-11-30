@@ -720,6 +720,19 @@ export function SkepticApp({ kind }) {
           <Text>Review again: only the changed sections are re-checked, and answers on the rest are kept.</Text>
         </SectionMessage>
       ) : null}
+      {view.ageNote ? (
+        <SectionMessage appearance="information" title="An older review">
+          <Text>{view.ageNote}</Text>
+        </SectionMessage>
+      ) : null}
+      {view.withdrawn?.length ? (
+        <SectionMessage appearance="information" title={`${plural(view.withdrawn.length, 'earlier objection')} no longer ${view.withdrawn.length === 1 ? 'applies' : 'apply'}`}>
+          <Text>The Skeptic now checks objections more strictly than when this review was made, so these no longer block the plan:</Text>
+          {view.withdrawn.map((w, i) => (
+            <Text key={`w${i}`}>{`• ${w.claim}${w.sourceTitle ? ` (${w.sourceTitle})` : ''}`}</Text>
+          ))}
+        </SectionMessage>
+      ) : null}
       {review?.newEvidence?.count ? (
         <SectionMessage appearance="information" title="New evidence since this review">
           <Text>{`${plural(review.newEvidence.count, 'new item')}: ${(review.newEvidence.kinds || []).join(', ')}. Review again to see ${review.newEvidence.count === 1 ? 'it' : 'them'}.`}</Text>

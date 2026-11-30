@@ -42,6 +42,7 @@ Every company relearns the same lessons. The live chat that failed because nobod
   happens.
 - **A risk ledger that remembers.** It records who accepted which risk, when, and who signed it off. When a new incident matches an accepted risk, the Skeptic flags it, and its track record learns from it.
 - **Never an empty panel.** Code picks the strongest precedents and the sentence in each that says why it ended. The agent gets them as candidates to confirm or reject. With no AI at all, the same candidates make a labelled draft review in seconds: on the 40-plan labelled set, with all five demo companies' history on the site, drafts alone reach 97% precision and 94% recall, with no false flag on any of the 22 harmless plans. A past item counts only when it shares the plan's subject (the title before "for"), not just its audience ("business customers"). If an automation run never replies, a draft is saved instead of a spinner.
+- **Reviews stay current.** Every review records which version of the matching rules made it. A draft from history (code, no AI) made by older rules, or over 30 days old, is checked again when anyone opens it or the gate looks at it: an objection today's rules would not raise stops blocking at once, the panel says why, and the draft is rewritten in the background. Answers are kept. A full AI review is never changed without someone asking; after 90 days the panel says how old it is and offers Review again, and the daily sweep flags new evidence.
 - **Seen where people look.** A status line in the work item sidebar ("2 blocking · 3 open"), a live open count on the Confluence byline, one-click answers on every objection card, the source's own words under each claim, comments laid out as a coloured panel with a table, and a gate message that names what blocks the plan.
 - **Works on any site.** It detects plan and incident issue types (including Jira Service Management's), works without Confluence, and is honest on near-empty sites. Synonyms link different words for the same idea ("on premise" and "self-hosted"), and text in any language is indexed. It re-reviews only the sections that changed. The tests run a second, differently shaped site to prove it.
 - **Easy to set up and to trust.** Background reviews work out of the box with one on/off switch. A setup checklist, an optional automation rule for full AI reviews without chat, a health tab with the last errors, job retries and review timings, "Measure precision" from the admin page, and a nightly index check.
@@ -85,7 +86,7 @@ without it.
 
 ```
 npm install
-npm test          # 647 checks in six suites, no Atlassian site needed
+npm test          # 665 checks in six suites, no Atlassian site needed
 forge deploy
 forge install --upgrade   # Jira, then Confluence
 ```

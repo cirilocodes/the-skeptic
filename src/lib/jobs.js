@@ -169,7 +169,7 @@ async function prep(job, settings, profile) {
       // As the app, limited to what the plan's owner can see (as automation reviews are).
       const reader = { c: appClient(), mode: 'owner-filtered', accountId: owner };
       const { pack } = await buildPack({ reader, target, settings, scope, siteUrl: await getSiteUrl(reader.c), reuse: false });
-      await saveDraft({ target, pack, requestedBy: 'background', settings });
+      await saveDraft({ target, pack, requestedBy: 'background', settings, readAs: owner });
     } catch (e) {
       await setProgress(tk, 'failed', { error: `The background draft could not be written (${String(e.message || e).slice(0, 120)}). Use Review now in the panel.` });
       throw e;
@@ -177,6 +177,28 @@ async function prep(job, settings, profile) {
     return { level: record.level, drafted: true };
   }
   return { level: record.level, requested: false };
+}
+
+// An old or outdated draft (freshness.js) written again from today's history and rules. Answers on it carry
+// over; open objections are kept only if today's checks would still raise them. A full AI review is never
+// replaced here: that needs someone to ask Rovo.
+async function redraft(job, settings, profile) {
+  const tk = String(job.id);
+  const current = await getReview(tk);
+  if (!current?.draft || current.state !== 'active') return { redrafted: false };
+  const app = appClient();
+  const siteUrl = await getSiteUrl(app);
+  const target = await resolveTarget(app, { planKey: tk, siteUrl });
+  if (target.statusCategory === 'done') return { redrafted: false };
+  // Read as the plan's owner, or as whoever the draft was first read as (a demo plan has no owner).
+  const owner = target.ownerAccountId || job.owner || current.readAs || null;
+  // Citations are limited to what that person can see; without one there is nobody to read as.
+  if (!owner) return { redrafted: false, reason: 'no owner' };
+  const scope = scopeFor(settings, profile);
+  const reader = { c: app, mode: 'owner-filtered', accountId: owner };
+  const { pack } = await buildPack({ reader, target, settings, scope, siteUrl, reuse: false });
+  await saveDraft({ target, pack, requestedBy: 'background', settings, silent: true, readAs: owner });
+  return { redrafted: true };
 }
 
 async function incident(job, settings, profile) {
@@ -331,6 +353,8 @@ export async function runJob(body) {
       return demoFinish(body, { enqueue });
     case 'reconcile':
       return reconcile(body);
+    case 'redraft':
+      return redraft(body, settings, profile);
     case 'eval-run':
       return evalRun(body, settings, scope);
     case 'eval-score':

@@ -1,7 +1,8 @@
 // Daily sweep: keeps the Skeptic working when nobody is watching.
 //  1. keeps the site profile and the history index healthy;
 //  2. queues background pre-reviews for recently updated plans still in To Do;
-//  3. looks for new evidence on plans that already have a review (counts only, no titles);
+//  3. looks for new evidence on plans that already have a review (counts only, no titles), checks those
+//     reviews against today's rules and writes outdated drafts again (freshness.js);
 //  4. reminds approvers, then asks the backup approver;
 //  5. flags mitigation tasks that are past their due date;
 //  6. writes the daily digest.
@@ -16,6 +17,7 @@ import { getProfile, scopeFor } from './profile';
 import { listByPrefix, listReviews, saveReviewRecord } from './store';
 import { getSiteUrl, resolveTarget } from './targets';
 import { plural } from './text';
+import { draftIsStale, refreshReview } from './freshness';
 
 const LIMIT = 15;
 
@@ -61,6 +63,14 @@ async function checkNewEvidence(reviews, settings, scope) {
     try {
       const target = await resolveTarget(c, { planKey: review.planId, siteUrl });
       if (target.statusCategory === 'done') continue;
+      // Reviews nobody has opened lately are checked against today's rules too, so dashboard counts and the
+      // gate agree (freshness.js), and an old or outdated draft is written again.
+      const refreshed = refreshReview(review, target);
+      if (refreshed.changed) {
+        Object.assign(review, refreshed.review);
+        await saveReviewRecord(review);
+      }
+      if (draftIsStale(review)) await enqueue({ type: 'redraft', id: String(review.planId) });
       const ev = await gatherEvidence({ reader: { c, mode: 'app' }, plan: target, searchTerms: (review.terms || []).join(', '), siteUrl, settings, scope, light: true });
       const fresh = newDocsSince(review, ev);
       const prevCount = review.newEvidence?.count || 0;

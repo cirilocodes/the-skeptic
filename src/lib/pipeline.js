@@ -323,6 +323,29 @@ export function quoteFor(src, claim) {
   return overlap(q, claim).ofA >= 0.8 ? '' : q;
 }
 
+// Would today's checks still raise this earlier objection? Used when an objection is carried into a new
+// review and when an old review is opened (freshness.js), so objections an earlier review or older rules let
+// through stop counting. Rule findings are re-run by the rules themselves, so they always apply here.
+// A draft objection (from history, without AI) must also share the plan's subject, as a fresh draft one
+// must (subject.js). An AI reviewer may connect items by meaning rather than shared words, so its
+// objections are held to the checks it was held to when it raised them, not the draft's word rule.
+export function stillApplies(o, { target, refs = {}, subject = null, fromDraft = false }) {
+  if (o.rule) return true;
+  const text = (refs[o.ref]?.docId === o.docId ? refs[o.ref]?.text : '') || o.sourceQuote || '';
+  const key = (String(o.sourceTitle || '').match(/^([A-Z][A-Z0-9_]+)-\d+:/) || [])[1];
+  const otherProject = !!key && !!target.projectKey && key !== target.projectKey;
+  if (fromDraft && !sharesSubject(`${o.sourceTitle || ''}\n${text}`, subject, { otherProject })) return false;
+  return (
+    !SUPPORT_CLAIM.test(o.claim || '') &&
+    !NO_PROBLEM(o.claim || '') &&
+    !SPECULATION(o.claim || '') &&
+    !answeredByPlan(o.claim, o.sourceTitle, `${target.title}\n${target.text || ''}`) &&
+    aboutThePlan({ title: o.sourceTitle || '', text }, target) &&
+    !OWNER_CLAIM.test(o.claim || '') &&
+    !WORKLOAD_CLAIM.test(o.claim || '')
+  );
+}
+
 export function finalize({ runs, evidence, target, previous, rules, learning, calibration }) {
   const refs = evidence.refs || {};
   const normalised = (runs || []).slice(0, 5).map((r) => normaliseRun(r, { refs, target }));
@@ -408,12 +431,7 @@ export function finalize({ runs, evidence, target, previous, rules, learning, ca
     const unchanged = p.sectionHash && currentHashes.has(p.sectionHash);
     // A kept objection must still pass today's checks: one an earlier review let through from an
     // unrelated project is not carried forward.
-    const keptText = (refs[p.ref]?.docId === p.docId ? refs[p.ref]?.text : '') || p.sourceQuote || '';
-    const keptKey = (String(p.sourceTitle || '').match(/^([A-Z][A-Z0-9_]+)-\d+:/) || [])[1];
-    // ...and share the plan's subject, as a fresh draft objection must (subject.js): an earlier draft's
-    // objection that today's rules would not raise is not kept alive by carry-over.
-    const sharesNow = sharesSubject(`${p.sourceTitle || ''}\n${keptText}`, evidence?.subject, { otherProject: !!keptKey && !!target.projectKey && keptKey !== target.projectKey });
-    const stillFits = p.rule || (!SUPPORT_CLAIM.test(p.claim || '') && !NO_PROBLEM(p.claim || '') && !SPECULATION(p.claim || '') && !answeredByPlan(p.claim, p.sourceTitle, `${target.title}\n${target.text || ''}`) && aboutThePlan({ title: p.sourceTitle || '', text: keptText }, target) && sharesNow && !OWNER_CLAIM.test(p.claim || '') && !WORKLOAD_CLAIM.test(p.claim || ''));
+    const stillFits = stillApplies(p, { target, refs, subject: evidence?.subject, fromDraft: !!previous?.draft });
     if (unchanged && !p.rule && stillFits) merged.push({ ...p, carriedOver: true });
     else if (p.status !== 'resolved') droppedByChange += 1;
   }

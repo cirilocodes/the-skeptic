@@ -14,6 +14,7 @@ import { notifyReview } from './notify';
 import { finalize } from './pipeline';
 import { candidatesFrom, draftRun, forAgent } from './candidates';
 import { planSubject } from './subject';
+import { ENGINE_VERSION } from './freshness';
 import { runRules } from './rules';
 import { blockingObjections, getEvidence, getProgress, getRadar, getReview, listOutcomeRecords, recordTiming, saveEvidence, saveRadar, saveReviewRecord, setProgress } from './store';
 import { clip, plural } from './text';
@@ -138,8 +139,9 @@ export function stageDurations(stagesAt, endIso) {
 // A review written by code alone, from the strongest precedents in the evidence pack.
 // fresh: ignore the plan's previous review (nothing carried over). The precision test uses it so a run
 // measures today's code, not objections kept from an earlier run.
-export async function saveDraft({ target, pack, requestedBy, settings, silent = false, fresh = false }) {
-  return saveFromRuns({ target, pack, runs: [draftRun(pack, target)], requestedBy, channel: 'draft', settings, silent, fresh });
+// readAs: whose permissions the history was read with; kept so a later redraft reads as the same person.
+export async function saveDraft({ target, pack, requestedBy, settings, silent = false, fresh = false, readAs = null }) {
+  return saveFromRuns({ target, pack, runs: [draftRun(pack, target)], requestedBy, channel: 'draft', settings, silent, fresh, readAs });
 }
 
 const trimHistory = (r) => ({
@@ -148,7 +150,7 @@ const trimHistory = (r) => ({
   objections: (r.objections || []).map((o) => ({ claim: clip(o.claim, 200), severity: o.severity, status: o.status, resolution: o.resolution?.type || null })),
 });
 
-export async function saveFromRuns({ target, pack, runs, requestedBy, channel, settings, silent = false, fresh = false }) {
+export async function saveFromRuns({ target, pack, runs, requestedBy, channel, settings, silent = false, fresh = false, readAs = null }) {
   const tk = tkey(target);
   await setProgress(tk, 'verify');
   const [previous, outcomes] = await Promise.all([fresh ? null : getReview(tk), listOutcomeRecords()]);
@@ -212,6 +214,10 @@ export async function saveFromRuns({ target, pack, runs, requestedBy, channel, s
       terms: pack.terms,
     },
     seenDocs: Object.values(pack.refs || {}).map((r) => r.docId).filter(Boolean),
+    // The matching rules this review was made with (madeWith) and last checked against (engine): see freshness.js.
+    madeWith: ENGINE_VERSION,
+    readAs: readAs || (requestedBy && !['background', 'automation'].includes(requestedBy) ? requestedBy : null),
+    engine: ENGINE_VERSION,
     state: 'active',
     channel,
     requestedBy: requestedBy || null,

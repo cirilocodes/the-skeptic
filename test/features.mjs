@@ -717,11 +717,65 @@ section('22. Objections share the plan\'s subject, not its audience');
   // audience ("business customers") was carried over and still showed.
   const wk = { type: 'issue', key: 'KF-162', projectKey: 'KF', title: 'Weekend pickup slots for business customers', text: 'Let business customers book pickups on Saturdays.', sections: [{ n: 1, text: 'Let business customers book pickups on Saturdays.', hash: 'w1' }] };
   const wkRefs = { I1: { title: 'KF-41: Invoice emails sent twice to business customers', text: 'On 3 June 2025 the monthly invoice job ran twice and every business customer got two invoices.', docId: 'kf41' } };
-  const stale = { state: 'active', objections: [{ id: 'old9', ref: 'I1', docId: 'kf41', sourceTitle: wkRefs.I1.title, sourceQuote: wkRefs.I1.text, claim: 'A past incident on the same topic, KF-41: Invoice emails sent twice to business customers.', sectionHash: 'w1', status: 'open', severity: 'high', score: 9 }] };
+  const stale = { state: 'active', draft: true, objections: [{ id: 'old9', ref: 'I1', docId: 'kf41', sourceTitle: wkRefs.I1.title, sourceQuote: wkRefs.I1.text, claim: 'A past incident on the same topic, KF-41: Invoice emails sent twice to business customers.', sectionHash: 'w1', status: 'open', severity: 'high', score: 9 }] };
   const redraft = lib.finalize({ runs: [{ assumptions: [], objections: [] }], evidence: { refs: wkRefs, subject: weekend }, target: wk, previous: stale, rules: { findings: [], checks: [] } });
   check("an earlier draft's objection that only shares the audience is not carried into the next review", !redraft.objections.some((o) => o.id === 'old9'), redraft.objections.map((o) => o.sourceTitle));
   const row = lib.evalRow({ id: 'x', expect: 'flag', sources: ['DEC-014: No in-house chat; route customers to the service portal'] }, { objections: [{ severity: 'high', sourceTitle: 'DEC-014: No in-house chat; route customers to the service portal' }] });
   check('scoring matches a decision page whose own name looks like a key (DEC-014)', row.correct === 1, row);
+}
+
+// ------------------------------------------------------------------------------------------------
+section('23. Old reviews never keep blocking with what today\'s checks would not raise');
+{
+  const F = (await import('./.pipeline.mjs')).freshness;
+  const plan = site.addIssue({ summary: 'Weekend pickup slots for business customers', text: ['Let business customers book pickups on Saturdays.'], reporter: 'u1', assignee: 'u1' });
+  const ctx = ctxFor(plan, 'u1');
+  const tk = String(plan.id);
+  const monthsAgo = new Date(Date.now() - 120 * 86400000).toISOString();
+  const audienceOnly = { id: 'oA', ref: 'E1', docId: 'kf41', sourceTitle: 'KF-41: Invoice emails sent twice to business customers', sourceQuote: 'On 3 June 2025 the monthly invoice job ran twice and every business customer got two invoices.', claim: 'A past incident on the same topic: invoice emails were sent twice to business customers, which failed.', severity: 'high', score: 9, status: 'open' };
+  const answered = { ...audienceOnly, id: 'oB', docId: 'kf42', sourceTitle: 'KF-42: Saturday pickups trial', claim: 'Saturday pickups were tried before and failed: drivers would not work weekends.', status: 'resolved', resolution: { type: 'accepted', text: 'We pay weekend rates now.' } };
+  const ruleFinding = { id: 'oC', rule: 'freeze', claim: 'Lands in the peak-season change freeze.', severity: 'high', score: 8, status: 'open' };
+  // A draft saved months ago by the older rules (no version recorded).
+  KVS.set(`review:${tk}`, { tkey: tk, targetType: 'issue', planId: plan.id, planKey: plan.key, planSummary: plan.fields.summary, state: 'active', draft: true, requestedBy: 'u1', createdAt: monthsAgo, verdict: 'strong objections', objections: [audienceOnly, answered, ruleFinding], gateMinSeverity: 'medium' });
+  const view = await R('getPanel', {}, ctx);
+  const ids = (view.review?.objections || []).map((o) => o.id);
+  check('an old open objection today\'s checks would not raise is withdrawn when the review is opened', !ids.includes('oA') && view.withdrawn?.length === 1, { ids, withdrawn: view.withdrawn });
+  check('the panel says why it no longer applies', /more strictly/.test(view.withdrawn?.[0]?.reason || ''), view.withdrawn);
+  check('an answered objection is kept, with its answer', ids.includes('oB') && view.review.objections.find((o) => o.id === 'oB').status === 'resolved', ids);
+  check('a rule finding is kept (the rules re-run themselves)', ids.includes('oC'), ids);
+  const saved = KVS.get(`review:${tk}`);
+  check('the refreshed review is saved, marked as checked by today\'s rules', saved.engine === F.ENGINE_VERSION && !saved.objections.some((o) => o.id === 'oA'), { engine: saved.engine });
+  check('an old draft is queued to be written again from today\'s history', [...KVS.keys()].includes(`redraft:${tk}`));
+  await Q.drain();
+  await Q.drainDelayed();
+  await Q.drain();
+  const redrafted = KVS.get(`review:${tk}`);
+  check('the redraft replaces it: made with today\'s rules, and no audience-only objection comes back', redrafted.madeWith === F.ENGINE_VERSION && !redrafted.objections.some((o) => /Invoice emails sent twice/.test(o.sourceTitle || '')), redrafted.objections.map((o) => o.sourceTitle));
+  check('the redraft records whose permissions it read with, so the next one reads the same way', !!redrafted.readAs, redrafted.readAs);
+  check('the answer given on the old draft survives the redraft', !redrafted.objections.some((o) => o.id === 'oB') || redrafted.objections.find((o) => o.id === 'oB').status === 'resolved');
+  const again = await R('getPanel', {}, ctx);
+  check('opening it again changes nothing (checked once per rules version)', JSON.stringify(KVS.get(`review:${tk}`).objections) === JSON.stringify(redrafted.objections) && again.withdrawn?.length === (redrafted.withdrawn || []).length);
+
+  // A full AI review is never replaced without someone asking, and is not held to the draft word rule.
+  const full = { tkey: tk, targetType: 'issue', planId: plan.id, planKey: plan.key, planSummary: plan.fields.summary, state: 'active', draft: false, createdAt: monthsAgo, verdict: 'strong objections', gateMinSeverity: 'medium', objections: [{ id: 'oD', ref: 'E2', docId: 'kf9', sourceTitle: 'KF-9: Courier strike over unpaid overtime', sourceQuote: 'Drivers walked out in 2024 over unpaid Saturday overtime; deliveries stopped for four days.', claim: 'Drivers walked out over unpaid Saturday overtime in 2024, stopping deliveries for four days.', severity: 'high', score: 9, status: 'open' }] };
+  KVS.set(`review:${tk}`, full);
+  KVS.delete(`redraft:${tk}`);
+  const fv = await R('getPanel', {}, ctx);
+  check('an AI review\'s objection linked by meaning, not shared title words, is kept', (fv.review?.objections || []).some((o) => o.id === 'oD'), fv.withdrawn);
+  check('an old full review is not rewritten in the background', ![...KVS.keys()].includes(`redraft:${tk}`));
+  check('the panel says an old full review is old and offers Review again', /months old/.test(fv.ageNote || '') && /Review again/.test(fv.ageNote || ''), fv.ageNote);
+
+  // The gate uses the refreshed review: a stale objection no longer stops a start.
+  const stale = { ...full, draft: true, createdAt: new Date().toISOString(), objections: [audienceOnly] };
+  delete stale.engine;
+  KVS.set(`review:${tk}`, stale);
+  const gate = await app.gateStatus({ planKey: plan.key }, { accountId: 'u1' });
+  check('the gate does not count an objection today\'s checks would not raise', (gate.blocking || []).length === 0, gate);
+
+  check('a draft made by older rules is stale', F.draftIsStale({ draft: true, state: 'active', createdAt: new Date().toISOString() }));
+  check('a draft over 30 days old is stale', F.draftIsStale({ draft: true, state: 'active', madeWith: F.ENGINE_VERSION, createdAt: new Date(Date.now() - 31 * 86400000).toISOString() }));
+  check('a current draft is not', !F.draftIsStale({ draft: true, state: 'active', madeWith: F.ENGINE_VERSION, createdAt: new Date().toISOString() }));
+  check('a recent full review has no age note', F.ageNote({ draft: false, state: 'active', createdAt: new Date().toISOString() }) === null);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
