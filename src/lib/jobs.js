@@ -239,7 +239,9 @@ export const isEvalPlan = (issue) => (issue?.fields?.labels || []).includes(EVAL
 async function evalRun(job, settings, scope) {
   const app = appClient();
   const siteUrl = await getSiteUrl(app);
-  const target = await resolveTarget(app, { planKey: job.key, siteUrl });
+  // The labelled plans test what history says, not who happens to own them: Jira assigns new work to
+  // the project lead, whose workload would otherwise object to every plan in the set.
+  const target = { ...(await resolveTarget(app, { planKey: job.key, siteUrl })), assigneeAccountId: null, ownerAccountId: null, assigneeName: null };
   const reader = { c: app, mode: 'app-filtered', accountId: job.accountId };
   const existing = await getReview(String(target.id));
   // A full review (from automation or chat) is better evidence than a draft: keep it.
