@@ -6,6 +6,21 @@
 
 Built for Atlassian Codegeist 2026.
 
+## For judges: try it in about 10 minutes
+
+You need a Jira site with Rovo turned on (the free developer site does not include Rovo; a Standard or Premium trial does) and Jira admin rights.
+
+1. **Install** from the installation link on the Devpost page, for Jira and Confluence.
+2. **Load the demo.** Apps → The Skeptic → **Load demo data** (about a minute).
+3. **Switch on background reviews** on the same dashboard. No automation rule or API key is needed.
+4. **Create a risky plan.** In project HV, create an Epic such as "Bring back self-order tablets for the terrace tables". Within about 15 seconds the Skeptic panel shows a draft review that cites past items.
+5. **Run a full review.** Click **Review now** in the panel or the issue sidebar (expand "The Skeptic" if it is collapsed). Send the message Rovo chat opens with. The review lands in about a minute and the panel updates by itself.
+6. **Try to start it.** Move the Epic to In Progress. The Skeptic moves it back within seconds and comments with what is open.
+7. **Answer the objections** in the panel: point to where the plan covers it, link an item that settles it, or accept the risk with a reason. A link that does not address the objection is refused.
+8. **Start again.** With nothing serious open, the move to In Progress stays.
+
+The settings page is under **Apps → The Skeptic → ⋯ → App settings** in the left sidebar. If something looks stuck, its **Health** tab shows each part's status and the last errors. A plan that resembles nothing in the history gets no draft; that is intended.
+
 Every company relearns the same lessons. The live chat that failed because nobody staffed the evenings comes back two years later under a new product manager, and the retro that explained why is buried in Confluence. The Skeptic reads that history before you commit. It finds the abandoned epic, the decision record, the incident and the open risk. It objects with a citation for every point and says what would change its mind. Then it makes sure the objection is answered with substance before the plan can start.
 
 ## What it does
@@ -70,7 +85,7 @@ without it.
 
 ```
 npm install
-npm test          # 632 checks in six suites, no Atlassian site needed
+npm test          # 633 checks in six suites, no Atlassian site needed
 forge deploy
 forge install --upgrade   # Jira, then Confluence
 ```

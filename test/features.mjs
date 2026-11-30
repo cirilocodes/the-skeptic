@@ -295,6 +295,8 @@ section('10. Measure precision from the admin page (40 labelled plans, drafts wi
   check('drafts without AI are at least 80% precise', r.precision >= 80, r);
   check('drafts without AI raise at most one false flag on 22 clean plans', r.falseFlags <= 1, r);
   console.log(`       drafts: precision ${r.precision}%  recall ${r.recall}%  false flags ${r.falseFlags}  misses ${r.misses}`);
+  const dash = await R('getInsights', {}, { accountId: 'u1', moduleKey: 'skeptic-dashboard' });
+  check('the 40 test plans are scored here, never counted on the dashboard', !(dash.recent || []).some((x) => evalIssues.some((i) => i.key === x.planKey)) && !(dash.needsFullReview || []).some((x) => evalIssues.some((i) => i.key === x.key)), { recent: (dash.recent || []).length, reviews: dash.reviews });
   const again = await R('startEvaluation', { projectKey: 'KF' }, ADMIN);
   check('running it again reuses the plans', /Created 0 plan/.test(again.message));
   check('a bad project key is refused', /key of the project/.test((await fails(() => R('startEvaluation', { projectKey: 'not a key' }, ADMIN))) || ''));

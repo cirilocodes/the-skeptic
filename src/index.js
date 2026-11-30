@@ -702,8 +702,9 @@ resolver.define('getInsights', async ({ payload, context }) => {
   const visible = new Set((await visibleIssues(reader, issueIds)).map((i) => String(i.id)));
   const pageReviews = reviews.filter((r) => r.targetType === 'page');
   const visiblePageIds = new Set((await visiblePages(reader, pageReviews.map((r) => r.planId))).map((p) => String(p.id)));
+  // The precision test's labelled plans are scored on the settings page, not counted here.
   const allVisible = [
-    ...reviews.filter((r) => r.targetType !== 'page' && visible.has(String(r.planId))),
+    ...reviews.filter((r) => r.targetType !== 'page' && visible.has(String(r.planId)) && !r.evaluation),
     ...pageReviews.filter((r) => visiblePageIds.has(String(r.planId))),
   ];
   const projectOf = (r) => (r.planKey ? r.planKey.split('-')[0] : null);
@@ -1008,7 +1009,19 @@ resolver.define('startEvaluation', async ({ payload, context }) => {
   );
   const bySummary = new Map((found.issues || []).map((i) => [i.fields.summary, { id: String(i.id), key: i.key }]));
   const missing = evalPlans.filter((p) => !bySummary.has(p.summary));
-  const type = scope.planTypes[0] || 'Epic';
+  // Use a plan type this project actually has: a site's first plan type (e.g. Deliverable) may not exist here.
+  let type = scope.planTypes[0] || 'Epic';
+  if (missing.length) {
+    const meta = await c.jira(route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes?maxResults=50`).catch(() => null);
+    if (meta && !meta.ok && meta.status === 404) throw new Error(`There is no project with the key ${projectKey} on this site, or you can't create work items in it.`);
+    const have = meta?.ok ? ((await meta.json().catch(() => ({}))).issueTypes || []).map((t) => t.name) : [];
+    if (have.length) {
+      const lower = new Map(have.map((n) => [n.toLowerCase(), n]));
+      const pick = [...scope.planTypes, 'Epic'].map((n) => lower.get(String(n).toLowerCase())).find(Boolean);
+      if (!pick) throw new Error(`${projectKey} has none of the plan types (${[...new Set([...scope.planTypes, 'Epic'])].join(', ')}). Use a project with Epics, such as the Kestrel Freight demo project.`);
+      type = pick;
+    }
+  }
   for (let i = 0; i < missing.length; i += 50) {
     const chunk = missing.slice(i, i + 50);
     const res = await jsonOr(

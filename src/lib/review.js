@@ -176,6 +176,7 @@ export async function saveFromRuns({ target, pack, runs, requestedBy, channel, s
     binding: target.type === 'issue' && target.statusCategory !== 'new',
     gateMinSeverity: settings.gateMinSeverity,
     requireFullReview: settings.requireFullReview !== false,
+    evaluation: (target.labels || []).includes('skeptic-eval'),
     terms: pack.terms,
     verdict: result.verdict,
     summary: result.objections.length
