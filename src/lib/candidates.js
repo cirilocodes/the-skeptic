@@ -81,7 +81,7 @@ export function draftRun(pack, target) {
   const sections = target.sections || [];
   return {
     summary: cands.length
-      ? `Draft from your history, written without AI: ${plural(cands.length, 'item')} look like they apply. Run a full review for the reasoning behind each one.`
+      ? `Draft from your history, written without AI: ${cands.length === 1 ? '1 item looks like it applies' : `${cands.length} items look like they apply`}. Run a full review for the reasoning behind each one.`
       : 'Draft from your history, written without AI: nothing in your history clearly applies.',
     assumptions: (sections.length ? sections : [{ n: 1, text: target.title }]).slice(0, 8).map((s) => ({ id: `A${s.n}`, text: clip(s.text, 220), section: s.n })),
     objections: cands.map((c) => ({

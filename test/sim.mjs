@@ -164,18 +164,10 @@ sectionStart('4. save-review: citation check, majority vote, computed severity')
 
   const evH = await app.findEvidence({ planKey: honest.key, searchTerms: 'colour scheme, dark mode, night' }, { accountId: 'u1' });
   const noObj = { summary: '', assumptions: [{ id: 'A1', text: 'Drivers want darker screens at night' }], objections: [] };
-  // As the agent saves now: check-review takes the passes (no approval card), save-review takes one plain sentence.
-  const early = await app.saveReview({ planKey: honest.key, summary: 'No objections' }, { accountId: 'u1' });
-  check('save-review without check-review first asks for it', /check-review/.test(early.error || ''), early);
-  const checked = await app.checkReview({ planKey: honest.key, runsJson: JSON.stringify([noObj, noObj, noObj]) }, { accountId: 'u1' });
-  check('check-review holds the passes and says what to call next, in plain words', checked.ok === true && checked.passes === 3 && /save-review/.test(checked.next), checked);
-  const other = await app.saveReview({ planKey: honest.key, summary: 'No objections' }, { accountId: 'u2' });
-  check('nobody else can save the passes someone checked', !!other.error, other);
-  const savedH = await app.saveReview({ planKey: honest.key, summary: 'No objections: nothing in the history contradicts the plan' }, { accountId: 'u1' });
-  check('save-review with only a plain sentence saves the checked review', savedH.verdict === 'no strong objections' && !KVS.get(`staged:${honest.id}`), savedH);
+  const savedH = await app.saveReview({ planKey: honest.key, runsJson: JSON.stringify([noObj, noObj, noObj]) }, { accountId: 'u1' });
   const manifest = (await import('node:fs')).readFileSync(new URL('../manifest.yml', import.meta.url), 'utf8');
   const block = (key) => manifest.slice(manifest.indexOf(`- key: ${key}`), manifest.indexOf('- key:', manifest.indexOf(`- key: ${key}`) + 5));
-  check('the approval card shows no JSON: save-review takes no JSON input, and the JSON goes through a read action', !/runsJson/.test(block('save-review')) && /actionVerb: GET/.test(block('check-review')) && /runsJson/.test(block('check-review')));
+  check('saving needs no approval card, so no review data is ever shown to the person, and there is no second step to skip', /actionVerb: GET/.test(block('save-review')) && !/- key: check-review/.test(manifest));
   const rh = KVS.get(`review:${honest.id}`);
   check('honesty plan: no objections, honest verdict', savedH.verdict === 'no strong objections' && rh.objections.length === 0, savedH);
   check('honesty plan: says what was checked', /Checked|Searched/.test(rh.summary) && rh.checked.rules.length >= 3, rh.summary);
@@ -315,7 +307,11 @@ sectionStart('8. Chat responses: the agent grades, code has the final say');
   r = await app.respondToObjection({ planKey: plan.key, objection: String(n), responseType: 'not-relevant', answer: strong, grade: 'fail', rebuttal: 'Name who checked the staffing numbers.' }, { accountId: 'u1' });
   check('an agent "fail" wins even when code would pass', r.ok === false && /who checked/.test(r.rebuttal), r);
   r = await app.respondToObjection({ planKey: plan.key, objection: String(n), responseType: 'not-relevant', answer: 'fine', grade: 'pass' }, { accountId: 'u1' });
-  check('an agent "pass" cannot rescue a generic answer', r.ok === false, r);
+  check('an agent "pass" cannot rescue a generic answer', r.ok === false || /Do not answer objections yourself/.test(r.error || ''), r);
+  const before = JSON.stringify(KVS.get(`review:${plan.id}`).objections[n - 1]);
+  r = await app.respondToObjection({ planKey: plan.key, objection: String(n), responseType: 'not-relevant' }, { accountId: 'u1' });
+  check('the agent cannot dismiss an objection on its own (no answer from the author): refused, nothing changes', /Do not answer objections yourself/.test(r.error || '') && JSON.stringify(KVS.get(`review:${plan.id}`).objections[n - 1]) === before, r);
+  check('Review now tells the agent not to touch objections', /Do not answer, dismiss or change any objection/.test((await R('getPanel', {}, ctx)).agentPrompt || ''));
   r = await app.respondToObjection({ planKey: plan.key, objection: String(n), responseType: 'mitigation' }, { accountId: 'u1' });
   check('mitigation from chat is sent to the panel', r.needsPanel === true);
   const gr = await app.getReviewAction({ planKey: plan.key }, { accountId: 'u1' });

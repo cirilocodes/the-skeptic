@@ -20,7 +20,9 @@ import { clip, isIsoDate, isoDate, overlap, paragraphsToAdf, quoteFound } from '
 
 // Plain lower-case words of three letters or more, without function words, singular ("chats" = "chat").
 const FUNCTION_WORDS = new Set('the and for with from that this was were are has have had not but its our their them they you your all any can will would could should into onto than then there here when what which who whom whose why how also only just very each every some such per via out off over under about after before because since while'.split(' '));
-const plainWords = (t) => new Set((String(t).toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => w.length >= 3 && !FUNCTION_WORDS.has(w)).map((w) => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)));
+// Words only: anything with a digit (a year, a count, a key) never counts as matching, so "2025" in two
+// unrelated items is not evidence that one answers the other.
+const plainWords = (t) => new Set((String(t).toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => w.length >= 3 && !/\d/.test(w) && !FUNCTION_WORDS.has(w)).map((w) => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)));
 
 export const RESPONSE_TYPES = {
   evidence: 'Link evidence',
@@ -89,7 +91,9 @@ export function parseLink(link, siteUrl = '') {
 async function readLinked(c, ref) {
   if (ref.issueKey) {
     const i = await json(await c.jira(route`/rest/api/3/issue/${ref.issueKey}?fields=summary,description`), 'linked issue');
-    return { kind: 'issue', id: String(i.id), title: `${i.key}: ${i.fields.summary}`, key: i.key, text: `${i.fields.summary}` };
+    const adf = (n) => (!n ? '' : n.text ? n.text : (n.content || []).map(adf).join(' '));
+    const body = typeof i.fields.description === 'string' ? i.fields.description : adf(i.fields.description);
+    return { kind: 'issue', id: String(i.id), title: `${i.key}: ${i.fields.summary}`, key: i.key, text: `${i.fields.summary} ${body}`.slice(0, 20000) };
   }
   const p = await json(await c.confluence(route`/wiki/api/v2/pages/${ref.pageId}?body-format=storage`), 'linked page');
   return { kind: 'page', id: String(p.id), title: p.title, text: `${p.title} ${String(p.body?.storage?.value || '').replace(/<[^>]+>/g, ' ')}` };
@@ -227,8 +231,22 @@ export async function respond({ review, o, type, input = {}, actor, target, c, s
     }
     if ((linked.kind === 'issue' && linked.id === target.id) || (linked.kind === 'page' && linked.id === target.id))
       throw new Error('Link something other than the plan itself.');
+    // The objection's own source is not evidence against it.
+    const linkedKey = ref.issueKey || linked.key || '';
+    if (linkedKey && (o.sourceTitle || '').toUpperCase().startsWith(`${linkedKey.toUpperCase()}:`))
+      return { ok: false, rebuttal: `${linkedKey} is the item this objection cites. Link something that shows the risk is handled.` };
     const grade = combineGrades(gradeAnswer(`${text} ${linked.title}`, o), agentGrade);
-    if (!grade.pass || overlap(`${text} ${linked.text}`, objectionTerms(o)).count < 1) return failGrade(o, { ...grade, rebuttal: grade.rebuttal || 'Say how the linked item answers this objection.' });
+    if (!grade.pass) return failGrade(o, { ...grade, rebuttal: grade.rebuttal || 'Say how the linked item answers this objection.' });
+    // The linked item itself must deal with this objection: at least two words specific to it (from the
+    // claim, its source or what would settle it, not the plan's own title words) must appear in the item.
+    const titleWords = plainWords(target.title || '');
+    const distinctive = [...plainWords(`${o.claim || ''} ${o.sourceTitle || ''} ${o.sourceQuote || ''} ${o.satisfiedBy || ''}`)].filter((w) => !titleWords.has(w));
+    const inItem = plainWords(`${linked.title || ''} ${linked.text || ''}`);
+    if (distinctive.filter((w) => inItem.has(w)).length < 2)
+      return {
+        ok: false,
+        rebuttal: `${linked.title ? `"${clip(linked.title, 90)}"` : 'That item'} doesn't deal with this objection${o.satisfiedBy ? ` (it would be settled by: ${String(o.satisfiedBy).replace(/[.\s]+$/, '')})` : ''}. Link an item that does, or choose another answer.`,
+      };
     resolve(o, { type, text: clip(text, 600), link: { title: clip(linked.title, 160), url: ref.issueKey ? `${siteUrl}/browse/${ref.issueKey}` : String(input.link) } }, actor);
     await recordSignal({ docId: o.docId }, 'upheld');
     return { ok: true, status: 'resolved' };

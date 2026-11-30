@@ -90,7 +90,12 @@ function summaryLine(d) {
   const gated = (d.gated || []).length;
   const parts = [`The Skeptic has looked at ${plural(reviews, 'plan')} and raised ${plural(d.objections || 0, 'point')}`];
   if (d.resolved) parts.push(`${d.resolved} answered so far`);
-  return `${parts.join(', ')}.${gated ? ` ${gated === 1 ? 'One plan is' : `${gated} plans are`} waiting on answers before ${gated === 1 ? 'it' : 'they'} can start.` : ' Nothing is held at the gate.'}`;
+  const drafts = (d.needsFullReview || []).length;
+  const held = [];
+  if (drafts) held.push(`${drafts === 1 ? 'one plan needs' : `${drafts} plans need`} a full review`);
+  if (gated) held.push(`${gated === 1 ? 'one is' : `${gated} are`} waiting on answers`);
+  const tail = held.length ? ` Before they can start, ${held.join(' and ')}.` : ' Nothing is held at the gate.';
+  return `${parts.join(', ')}.${tail}`;
 }
 
 function Override({ o, onReviewed }) {

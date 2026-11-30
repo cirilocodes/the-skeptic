@@ -51,7 +51,7 @@ export function Glance() {
           {g.text}
         </Lozenge>
         {g.draft ? <Lozenge appearance="new">draft from history</Lozenge> : null}
-        {g.state === 'blocking' ? <Lozenge appearance={g.binding ? 'removed' : 'new'}>{g.binding ? 'gate active' : 'blocks when it starts'}</Lozenge> : null}
+        {g.state === 'blocking' ? <Lozenge appearance={g.binding ? 'removed' : 'new'}>{g.binding ? 'gate active' : 'must be answered before it starts'}</Lozenge> : null}
       </Inline>
       {g.top.map((o, i) => (
         <Text key={`t${i}`}>
@@ -76,7 +76,7 @@ export function Glance() {
       ) : null}
       {waiting ? (
         <Text>
-          <Em>Reviewing in Rovo chat (about a minute). Choose Confirm when Rovo asks to save the review; this updates by itself.</Em>
+          <Em>Reviewing in Rovo chat (about a minute). This updates by itself.</Em>
         </Text>
       ) : g.agentPrompt && g.gate && !g.gate.ok && g.gate.kind !== 'objections' ? (
         <Button appearance="primary" onClick={reviewNow}>

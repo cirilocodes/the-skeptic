@@ -175,7 +175,7 @@ let ev;
   check('each objection links its source', all(r.root, 'Link').some((l) => textOf(l).includes('In-app live chat')));
   check('"talk to" is shown', /Talk to Ama Owusu/.test(pageText(r)));
   check('questions and what would change the answer are shown', /Answer before starting/.test(pageText(r)) && /What would change the answer/.test(pageText(r)));
-  check('the gate consequence is explained in plain words', /will block this plan when it moves out of To Do/.test(pageText(r)));
+  check('the gate consequence is explained in plain words', /must be answered before this plan can start/.test(pageText(r)));
   check('every open objection has its own answer buttons', buttons(r, 'Other answer').length === 5 && buttons(r, 'Link evidence').length === 5);
   check('the summary line says how many, how many block, how many are open', /5 objections · \d blocks? the gate · 5 open/.test(pageText(r)), pageText(r).slice(0, 300));
   check('the main action is to answer the top objection', buttons(r, 'Answer objection 1')[0]?.props.appearance === 'primary');
@@ -257,8 +257,20 @@ section('D. Proof responses, decision record');
   const inc = [...site.issues.values()].find((i) => i.fields.summary.startsWith('Evening chat queue'));
   await typeInto(byId(r, 'link'), inc.key);
   await typeInto(byId(r, 'why'), 'That incident is why the plan now has a 6 pm to 10 pm evening support shift from 1 March.');
+  await click(r, buttons(r, 'Submit')[0], 'modal/evidence-own-source');
+  const modalText = () => (all(r.root, 'Modal')[0] ? textOf(all(r.root, 'Modal')[0]) : '');
+  check("linking the item the objection cites is not an answer", /is the item this objection cites/.test(modalText()), modalText().slice(0, 300));
+  // Shares one real word (customers) and a year with the objection's sources: still not an answer.
+  const unrelated = site.addIssue({ summary: 'Self-service returns booking', text: ['Customers book a return collection online. Shipped December 2025.'] });
+  await typeInto(byId(r, 'link'), unrelated.key);
+  await typeInto(byId(r, 'why'), 'This shows customers want it and it is handled.');
+  await click(r, buttons(r, 'Submit')[0], 'modal/evidence-unrelated');
+  check('an unrelated item with a vague reason is refused, saying what would settle it', /doesn't deal with this objection/.test(modalText()), modalText().slice(0, 300));
+  const shift = site.addIssue({ summary: 'Evening support shift agreed with Support Ops', text: ['Support Ops staff an evening shift from 6 pm to 10 pm from 1 March, so the evening chat queue is covered and nobody waits 40 minutes.'] });
+  await typeInto(byId(r, 'link'), shift.key);
+  await typeInto(byId(r, 'why'), 'The evening support shift covers the queue the incident was about.');
   await click(r, buttons(r, 'Submit')[0], 'modal/evidence');
-  check('linked evidence resolves it with a confirmation', all(r.root, 'Modal').length === 0 && /Resolved/.test(pageText(r)));
+  check('linked evidence that deals with the objection resolves it with a confirmation', all(r.root, 'Modal').length === 0 && /Resolved/.test(pageText(r)), modalText().slice(0, 300));
   // Resolve the rest quickly
   for (let i = 0; i < 4 && buttons(r, 'Other answer').length; i += 1) {
     await respondTo(0);
@@ -268,8 +280,17 @@ section('D. Proof responses, decision record');
     await typeInto(byId(r, 'why'), 'That incident is why the plan now has a 6 pm to 10 pm evening support shift from 1 March, owned by Kofi Mensah.');
     await click(r, buttons(r, 'Submit')[0], 'modal/evidence2');
     if (all(r.root, 'Modal').length) {
-      await click(r, buttons(r, 'Cancel')[0], 'modal/cancel');
-      break;
+      // That incident doesn't answer this one (the check is right to refuse): plan a mitigation instead.
+      await pick(all(r.root, 'RadioGroup')[0], { target: { value: 'mitigation' } });
+      await flush();
+      await typeInto(byId(r, 'task'), 'Get the legal review on chat transcript retention answered before launch');
+      await pick(all(r.root, 'UserPicker').find((u) => u.props.name === 'assignee'), { id: 'u7' });
+      await pick(all(r.root, 'DatePicker')[0], soon);
+      await click(r, buttons(r, 'Submit')[0], 'modal/mitigation2');
+      if (all(r.root, 'Modal').length) {
+        await click(r, buttons(r, 'Cancel')[0], 'modal/cancel');
+        break;
+      }
     }
   }
   check('with everything resolved, Record the decision appears', buttons(r, 'Record the decision').length === 1, KVS.get(`review:${plan.id}`).objections.map((o) => [o.severity, o.status]));
@@ -376,7 +397,7 @@ section('G2. Sidebar glance, quick draft and the guided tour');
   check('a full review in Rovo chat is offered, once', buttons(r, 'Full review in Rovo chat').length === 1 && buttons(r, 'Discuss in Rovo chat').length === 0);
   await click(r, buttons(r, 'Full review in Rovo chat')[0], 'panel/full-review');
   check('it opens Rovo chat with the Skeptic and the plan', BRIDGE.rovo.some((x) => x.agentKey === 'skeptic-agent' && x.prompt.includes(fresh.key)), BRIDGE.rovo.slice(-1));
-  check('while Rovo works, the panel says what to expect, including the Confirm step', /The Skeptic is reviewing in Rovo chat/.test(pageText(r)) && /choose Confirm/.test(pageText(r)) && /updates by itself/.test(pageText(r)));
+  check('while Rovo works, the panel says what to expect and that it updates by itself (no Confirm step)', /The Skeptic is reviewing in Rovo chat/.test(pageText(r)) && !/Confirm/.test(pageText(r)) && /updates by itself/.test(pageText(r)));
   // The sidebar section, with only a draft: one click to the full review, no apps menu needed.
   delete globalThis.__ui.element;
   await import(`./.ui-context.mjs?${Date.now()}`);

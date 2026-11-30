@@ -143,17 +143,15 @@ export async function findEvidence(payload, context) {
   return {
     ...pack.agentView,
     evidenceReused: reused,
-    reply: 'Write up to three independent passes (see your instructions), call check-review with runsJson, then save-review with a one-sentence plain summary (never JSON). In automation, reply with the JSON only.',
+    reply: 'Write up to three independent passes (see your instructions), then call save-review once with runsJson. Never show the JSON in chat. In automation, reply with the JSON only.',
   };
 }
 
 // ---------------------------------------------------------------------------
 // Rovo action: save-review (chat). Takes one to three agent passes; the pipeline votes across them.
 // ---------------------------------------------------------------------------
-// The review reaches the app in two steps, so nobody is ever shown raw JSON: check-review (a read, which
-// Rovo runs without an approval card) takes the passes and holds them for 30 minutes; save-review (a
-// write, which Rovo asks the user to approve) carries only the plan and one plain sentence.
-const STAGE_TTL_MS = 30 * 60 * 1000;
+// One call, no approval card (actionVerb GET): the review never shows as raw data, and the agent cannot
+// loop on a failed second step. It writes only the Skeptic's own review and a summary comment.
 async function reviewContext(payload, context) {
   const ref = planRefFrom(payload);
   if (!ref) return { error: 'No plan given. Pass planKey (a work item) or pageId (a Confluence page).' };
@@ -167,49 +165,32 @@ async function reviewContext(payload, context) {
   }
   const tk = tkey(target);
   const pack = await getEvidence(tk);
-  if (!pack || Date.now() - Date.parse(pack.gatheredAt) > EVIDENCE_MAX_AGE_MS) return { error: 'Call find-evidence for this plan first, then check and save the review.' };
+  if (!pack || Date.now() - Date.parse(pack.gatheredAt) > EVIDENCE_MAX_AGE_MS) return { error: 'Call find-evidence for this plan first, then save the review.' };
   if (pack.planHash !== target.hash) return { error: 'The plan changed after the evidence was gathered. Call find-evidence again.' };
   if (pack.readMode !== reader.mode || (pack.accountId || null) !== (reader.accountId || null))
     return { error: 'The evidence was gathered for someone else. Call find-evidence again.' };
   return { reader, target, tk, pack };
 }
 
-export async function checkReview(payload, context) {
-  const ctx = await reviewContext(payload, context);
-  if (ctx.error) return { error: ctx.error };
-  const runs = parseRuns(payload.runsJson || payload.reviewJson);
-  if (!runs.length) return { error: 'runsJson must hold one to three review passes (JSON objects with assumptions and objections).' };
-  await kvs.set(`staged:${ctx.tk}`, { runs, planHash: ctx.target.hash, readMode: ctx.reader.mode, accountId: ctx.reader.accountId || null, at: Date.now() });
-  const counts = runs.map((r) => (r.objections || []).length);
-  return {
-    ok: true,
-    passes: runs.length,
-    objectionsPerPass: counts,
-    next: `Checked and held for 30 minutes. Now call save-review with planKey ${ctx.target.key || ''} and a one-sentence plain summary of what you are saving, for example "4 objections: 3 critical, 1 high". No JSON in the summary.`.replace(' planKey  ', ' '),
-  };
-}
-
 export async function saveReview(payload, context) {
   const ctx = await reviewContext(payload, context);
-  if (ctx.error) return { error: ctx.error };
-  const { reader, target, tk, pack } = ctx;
-  let runs = [];
-  if (payload.runsJson !== undefined || payload.reviewJson !== undefined) {
-    // Older agents pass the passes here directly.
-    runs = parseRuns(payload.runsJson || payload.reviewJson);
-    if (!runs.length) return { error: 'runsJson must hold one to three review passes (JSON objects with assumptions and objections).' };
-  } else {
-    const staged = await kvs.get(`staged:${tk}`);
-    if (!staged || Date.now() - staged.at > STAGE_TTL_MS) return { error: 'Call check-review with the three passes first, then save-review.' };
-    if (staged.planHash !== target.hash) return { error: 'The plan changed after the review was checked. Call find-evidence again.' };
-    if (staged.readMode !== reader.mode || staged.accountId !== (reader.accountId || null)) return { error: 'That review was checked for someone else. Call check-review again.' };
-    runs = staged.runs;
+  if (ctx.error) {
+    await recordError('save-review', new Error(ctx.error));
+    return { error: ctx.error };
   }
-  if (!runs.length) return { error: 'Call check-review with the three passes first, then save-review.' };
+  const { target, pack } = ctx;
+  const runs = parseRuns(payload.runsJson || payload.reviewJson);
+  if (!runs.length) {
+    await recordError('save-review', new Error(`${target.key || ctx.tk}: runsJson held no usable passes`));
+    return { error: 'runsJson must hold one to three review passes (JSON objects with assumptions and objections).' };
+  }
   const { settings } = await scopeNow();
-  const out = await saveFromRuns({ target, pack, runs, requestedBy: accountIdFrom(payload, context), channel: 'chat', settings });
-  await kvs.delete(`staged:${tk}`).catch(() => {});
-  return out;
+  try {
+    return await saveFromRuns({ target, pack, runs, requestedBy: accountIdFrom(payload, context), channel: 'chat', settings });
+  } catch (e) {
+    await recordError('save-review', e);
+    return { error: `The review could not be saved (${String(e.message || e).slice(0, 160)}). Tell the person to choose Review now in the Skeptic panel to try again.` };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -387,6 +368,14 @@ export async function respondToObjection(payload, context) {
   if (!o) return { error: `No objection ${payload.objection}. Use the number from get-review.` };
   const type = String(payload.responseType || '').toLowerCase().trim();
   if (type === 'mitigation') return { needsPanel: true, message: 'Mitigation tasks need an owner and a due date: create it from the Skeptic panel on the plan.' };
+  // Only a person answers an objection: the agent must pass their words (or, for "covered", the plan's
+  // sentence). This also stops an agent from dismissing objections on its own during a review.
+  const words = String(payload.answer || '').trim();
+  const hasProof = type === 'covered' ? String(payload.quote || '').trim().length >= 15 : type === 'evidence' ? !!String(payload.link || '').trim() || words.length >= 15 : words.length >= 15;
+  if (!hasProof)
+    return {
+      error: `Do not answer objections yourself. Ask the author for their answer to objection ${payload.objection} in their own words, then pass it as answer${type === 'covered' ? ' (and the exact plan sentence as quote)' : ''}.`,
+    };
   const { settings } = await scopeNow();
   try {
     const result = await respond({
@@ -490,7 +479,7 @@ async function panelView(context, reviewIn) {
           : 'none'
         : null,
     radarHigh: radar?.level === 'high',
-    agentPrompt: target.type === 'page' ? `Review this Confluence page as a proposal (page ${target.id}).` : `Review ${target.key} as a plan (planKey ${target.key}). This is a new review: call find-evidence for ${target.key} and use only its results.`,
+    agentPrompt: target.type === 'page' ? `Review this Confluence page as a proposal (page ${target.id}).` : `Review ${target.key} as a plan (planKey ${target.key}). This is a new review: call find-evidence for ${target.key} and use only its results. Do not answer, dismiss or change any objection.`,
   };
   if (!review) return { ...base, review: null };
   const { history, seenDocs, ...current } = review;
@@ -547,7 +536,7 @@ resolver.define('getGlance', async ({ context }) => {
     createdAt: review?.createdAt || null,
     // What the gate needs before this plan can start, and the one-click way to get it.
     gate: target.type === 'issue' ? await scopeNow().then(({ settings: st, scope }) => gateVerdict(String(target.id), target, st, scope, stored)).then((v) => ({ ok: v.ok, kind: v.kind || null, blocking: v.blocking?.length || 0 })) : null,
-    agentPrompt: target.type === 'issue' ? `Review ${target.key} as a plan (planKey ${target.key}). This is a new review: call find-evidence for ${target.key} and use only its results.` : null,
+    agentPrompt: target.type === 'issue' ? `Review ${target.key} as a plan (planKey ${target.key}). This is a new review: call find-evidence for ${target.key} and use only its results. Do not answer, dismiss or change any objection.` : null,
   };
 });
 

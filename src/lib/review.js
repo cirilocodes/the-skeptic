@@ -248,8 +248,8 @@ export async function saveFromRuns({ target, pack, runs, requestedBy, channel, s
         : review.objections.some((o) => o.status !== 'resolved')
           ? review.binding
             ? 'The gate is active: unresolved objections at or above the gate severity block the plan.'
-            : 'Advisory for now: the gate applies when the plan moves out of To Do.'
-          : 'Nothing is open.',
+            : 'The plan cannot start until its serious objections are answered.'
+          : 'Nothing is open: the plan can start.',
   };
 }
 

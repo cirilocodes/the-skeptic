@@ -131,14 +131,15 @@ function Health({ health, busy, onClear }) {
     <Stack space="space.200">
       <Inline space="space.200" shouldWrap>
         {[
-          ['Automation rule', seen.intake],
-          ['Workflow validator', seen.gate],
-          ['Daily sweep', seen.sweep],
-        ].map(([label, s]) => (
+          ['Automation rule', seen.intake, 'optional, not set up'],
+          ['Workflow validator', seen.gate, 'optional: the Skeptic moves early starts back itself'],
+          ['Start guard', seen.guard, 'no early start caught yet'],
+          ['Daily sweep', seen.sweep, 'not run yet'],
+        ].map(([label, s, none]) => (
           <Box key={label} xcss={card}>
             <Stack space="space.050">
               <Strong>{label}</Strong>
-              <Text>{s ? `last seen ${s.ago}` : 'not seen yet'}</Text>
+              <Text>{s ? `last seen ${s.ago}` : none}</Text>
             </Stack>
           </Box>
         ))}

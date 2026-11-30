@@ -677,8 +677,7 @@ export function SkepticApp({ kind }) {
       ) : null}
       {waitingChat ? (
         <SectionMessage appearance="information" title="The Skeptic is reviewing in Rovo chat">
-          <Text>It takes about a minute. When Rovo asks to approve "Save the Skeptic review", choose Confirm: that is Rovo checking before an app saves anything.</Text>
-          <Text>This panel updates by itself when the review is in.</Text>
+          <Text>It takes about a minute. This panel updates by itself when the review is in.</Text>
         </SectionMessage>
       ) : null}
 
@@ -849,7 +848,7 @@ export function SkepticApp({ kind }) {
               <Em>
                 {view.binding
                   ? `${plural(view.blocking, 'objection')} at ${view.gateMinSeverity} or above ${view.blocking === 1 ? 'blocks' : 'block'} this plan until answered.`
-                  : `${plural(view.blocking, 'objection')} at ${view.gateMinSeverity} or above will block this plan when it moves out of ${view.statusName || 'To Do'}.`}
+                  : `${plural(view.blocking, 'objection')} at ${view.gateMinSeverity} or above must be answered before this plan can start.`}
               </Em>
             </Text>
           ) : null}
