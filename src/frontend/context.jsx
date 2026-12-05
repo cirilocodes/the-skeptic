@@ -84,7 +84,7 @@ export function Glance() {
         </Button>
       ) : null}
       <Text>
-        <Em>{g.state === 'none' ? 'Details are in the Skeptic panel on this work item (apps button under the title).' : 'Answer objections in the Skeptic panel on this work item (apps button under the title).'}</Em>
+        <Em>{g.top.length ? 'Answer objections in the Skeptic panel on this work item (apps button under the title).' : 'Details are in the Skeptic panel on this work item (apps button under the title).'}</Em>
       </Text>
     </Stack>
   );
