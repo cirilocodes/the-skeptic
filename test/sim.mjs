@@ -44,7 +44,7 @@ const findRef = (ev, title) => {
     for (const x of ev[list] || []) if (String(x.title).includes(title)) return x.ref;
   return null;
 };
-const post = async (body, s) => app.intake({ method: 'POST', headers: { 'X-Skeptic-Secret': [s] }, body: JSON.stringify(body) });
+const post = async (body, s) => app.intakeReply({ method: 'POST', headers: { 'X-Skeptic-Secret': [s] }, body: JSON.stringify(body) });
 const soon = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
 const LIVECHAT_CLAIM = 'In-app live chat was abandoned in April 2025 because support could not staff the chat in the evenings.';
 

@@ -927,3 +927,42 @@ export function SkepticApp({ kind }) {
     </Stack>
   );
 }
+
+// The five demo companies, as the dashboard and the settings page describe them.
+export const DEMO_INFO = {
+  kestrel: {
+    name: 'Kestrel Freight',
+    key: 'KF',
+    about: 'A logistics company, 2021 to 2026: 127 work items (epics and their tasks, incidents as bugs, open risks) and 21 Confluence pages with retros and decision records.',
+    plans: { livechat: 'several items argue against it (the abandoned live chat, its incident, risk and decision)', voice: 'one item argues against it (the abandoned voice ordering)', honesty: 'nothing should object to it' },
+    confluence: true,
+  },
+  pinecrest: {
+    name: 'Pinecrest Apps',
+    key: 'PA',
+    about: 'A notes-app software company with no Confluence, 2021 to 2026: 105 work items with Initiatives, an Incident type and open risks.',
+    plans: { offline: 'several items argue against it (offline editing, its sync incident and an open risk)', onprem: 'one item argues against it, in different words (the self-hosted edition)', honest: 'nothing should object to it' },
+    confluence: false,
+  },
+  harbourvine: {
+    name: 'Harbour & Vine',
+    key: 'HV',
+    about: 'A group of six restaurants, 2021 to 2026: 106 work items with epics, bugs and risks, and 11 Confluence pages.',
+    plans: { tablets: 'several items argue against it (the tablet pilot, its outage, the Wi-Fi risk and a decision)', nightbowl: 'one item argues against it (the abandoned delivery-only brand)', allergens: 'nothing should object to it' },
+    confluence: true,
+  },
+  brightwell: {
+    name: 'Brightwell Learning',
+    key: 'BL',
+    about: 'An online learning platform for universities, 2021 to 2026: 105 work items with epics, bugs and risks, and 10 Confluence pages.',
+    plans: { proctoring: 'several items argue against it (the proctoring pilot, its false flags, a data risk and a decision)', reminders: 'one item argues against it (the 3 am reminder incident)', bookmarks: 'nothing should object to it' },
+    confluence: true,
+  },
+  sunfield: {
+    name: 'Sunfield Energy',
+    key: 'SE',
+    about: 'A pay-as-you-go solar company with no Confluence, 2021 to 2026: 106 work items with Initiatives, an Incident type and open risks.',
+    plans: { airtime: 'several items argue against it (the airtime pilot, its incident and the telco risk)', pumps: 'one item argues against it (the abandoned water pumps)', referral: 'nothing should object to it' },
+    confluence: false,
+  },
+};

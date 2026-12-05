@@ -283,8 +283,47 @@ modules:
   webtrigger:
     - key: skeptic-intake
       function: intake
+      # Static: the URL can only answer with these fixed responses, so no data leaves Atlassian through it
+      # (required for Runs on Atlassian). Details of each request are on the settings page, Health tab.
       response:
-        type: dynamic
+        type: static
+        outputs:
+          - key: http-200
+            statusCode: 200
+            contentType: text/plain
+            body: 'Saved. See the Skeptic settings, Health tab.'
+          - key: http-202
+            statusCode: 202
+            contentType: text/plain
+            body: 'Accepted. Waiting for the other runs of this review.'
+          - key: http-400
+            statusCode: 400
+            contentType: text/plain
+            body: 'Not saved: the request was incomplete. The reason is on the Skeptic settings, Health tab.'
+          - key: http-401
+            statusCode: 401
+            contentType: text/plain
+            body: 'Not saved: wrong or missing secret. Copy it from the Skeptic settings, Background reviews tab.'
+          - key: http-404
+            statusCode: 404
+            contentType: text/plain
+            body: 'Not saved: plan not found.'
+          - key: http-405
+            statusCode: 405
+            contentType: text/plain
+            body: 'Use POST.'
+          - key: http-409
+            statusCode: 409
+            contentType: text/plain
+            body: 'Not saved: this run was already received or no longer matches the plan. See the Health tab.'
+          - key: http-422
+            statusCode: 422
+            contentType: text/plain
+            body: 'Not saved: no usable review in the reply. The reason is on the Skeptic settings, Health tab.'
+          - key: http-500
+            statusCode: 500
+            contentType: text/plain
+            body: 'Not saved: something went wrong. See the Skeptic settings, Health tab.'
 
   consumer:
     - key: skeptic-jobs-consumer
@@ -359,6 +398,7 @@ permissions:
   scopes:
     - read:jira-work
     - write:jira-work
+    - manage:jira-configuration
     - read:jira-user
     - storage:app
     - read:chat:rovo
@@ -369,3 +409,5 @@ permissions:
     - write:page:confluence
     - read:space:confluence
     - write:comment:confluence
+    - write:confluence-space
+    - write:space:confluence

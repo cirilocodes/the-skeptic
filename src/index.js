@@ -798,6 +798,7 @@ resolver.define('getInsights', async ({ payload, context }) => {
   summary.background = !!settings.autoReview;
   summary.backgroundMode = settings.automationReady ? 'ai' : 'draft';
   summary.canAdmin = await isJiraAdmin();
+  summary.siteUrl = await getSiteUrl(appClient()).catch(() => '');
   return summary;
 });
 
@@ -1080,26 +1081,75 @@ resolver.define('startEvaluation', async ({ payload, context }) => {
   return { status: await kvs.get('eval:status'), message: `Created ${plural(missing.length, 'plan')}; reviewing ${Object.keys(plans).length} in the background. The result appears here in about two minutes.${note}` };
 });
 // Demo companies: load one into a project (and a Confluence space) so the Skeptic has history to use.
+// A fresh site has no project or space for a demo, and creating them is the hardest step for someone new to
+// Jira administration (templates, names, exact keys). So Load demo creates them, as the admin who asked, when
+// they are missing: a company-managed software project (it has the Epic, Task and Bug types the demo uses) and
+// a Confluence space. An existing project or space with that key is used as it is.
+async function ensureDemoProject(c, key, name, accountId) {
+  const res = await c.jira(route`/rest/api/3/project/${key}`);
+  if (res.ok) return false;
+  if (res.status !== 404) throw new Error(`Could not check whether project ${key} exists (HTTP ${res.status}).`);
+  const made = await c.jira(route`/rest/api/3/project`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ key, name, projectTypeKey: 'software', projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic', leadAccountId: accountId, description: 'Demo history loaded by The Skeptic.' }),
+  });
+  if (!made.ok) {
+    const why = clip(await made.text().catch(() => ''), 200);
+    throw new Error(`Could not create project ${key}${why ? `: ${why}` : ''}. Create an empty project with key ${key} (any template), then try again.`);
+  }
+  return true;
+}
+async function ensureDemoSpace(c, key, name) {
+  const sp = await json(await c.confluence(route`/wiki/api/v2/spaces?keys=${key}`), 'space').catch(() => null);
+  if (sp?.results?.length) return 'exists';
+  // The v2 endpoint first; some sites refuse the older one to apps. Either failing leaves the pages out, not the demo.
+  const v2 = await c.confluence(route`/wiki/api/v2/spaces`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ key, name }) }).catch(() => null);
+  if (v2?.ok) return 'created';
+  const v1 = await c.confluence(route`/wiki/rest/api/space`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ key, name }) }).catch(() => null);
+  return v1?.ok ? 'created' : null;
+}
+
+const needsAuth = (e) => /NEEDS_AUTHENTICATION|Authentication Required/i.test(`${e?.name || ''} ${e?.message || ''} ${e?.code || ''}`) || e?.status === 401;
+async function asAppThenUser(step) {
+  let first;
+  try {
+    return await step(client('app'));
+  } catch (e) {
+    first = e;
+  }
+  try {
+    return await step(client('user'));
+  } catch (e) {
+    throw needsAuth(e) ? first : e;
+  }
+}
+
+// From the settings page, or from the dashboard by a Jira admin (the first thing a new admin sees).
 resolver.define('loadDemo', async ({ payload, context }) => {
-  requireAdminModule(context);
+  if (context?.moduleKey !== ADMIN_MODULE && !(await isJiraAdmin())) throw new Error('Only a Jira admin can load demo data.');
   const company = String(payload?.company || '');
   const data = DEMOS[company];
   if (!data) throw new Error(`Choose one of the demo companies: ${Object.values(DEMOS).map((d) => d.company.name).join(', ')}.`);
-  const projectKey = String(payload?.projectKey || '').trim().toUpperCase();
+  const projectKey = String(payload?.projectKey || data.company.project || '').trim().toUpperCase();
   if (!/^[A-Z][A-Z0-9_]+$/.test(projectKey)) throw new Error('Enter the key of the project to load the demo into, for example KF.');
-  const c = client('user');
-  if (!(await c.jira(route`/rest/api/3/project/${projectKey}`)).ok) throw new Error(`There is no project ${projectKey} that you can see. Create it first (any template), then try again.`);
+  // The app creates the project and space itself, so loading a demo never depends on the admin's personal
+  // consent (a missing or stale grant would otherwise send them round the "Allow access" screen for ever).
+  // Only if the site refuses the app does it try as the admin, and then a refusal is a message, not a consent loop.
+  const c = client('app');
+  const createdProject = await asAppThenUser((cl) => ensureDemoProject(cl, projectKey, data.company.name, context.accountId));
   const owner = await demoOwnerOf(c, projectKey);
   if (owner && owner !== company)
     throw new Error(`${projectKey} already holds ${DEMOS[owner].company.name}'s demo data. Load ${data.company.name} into its own empty project (suggested key ${data.company.project}).`);
-  let spaceKey = String(payload?.spaceKey || '').trim().toUpperCase();
-  let note = '';
+  let spaceKey = String(payload?.spaceKey ?? (data.company.confluence ? data.company.project : '') ?? '').trim().toUpperCase();
+  let note = createdProject ? ` Created the ${projectKey} project for it.` : '';
   if (data.company.confluence) {
-    if (!spaceKey) note = ' No Confluence space was given, so the retro and decision pages are left out.';
+    if (!spaceKey) note += ' No Confluence space was given, so the retro and decision pages are left out.';
     else {
-      const sp = await json(await c.confluence(route`/wiki/api/v2/spaces?keys=${spaceKey}`), 'space').catch(() => null);
-      if (!sp?.results?.length) {
-        note = ` There is no Confluence space ${spaceKey} you can see, so the pages are left out.`;
+      const space = await asAppThenUser((cl) => ensureDemoSpace(cl, spaceKey, data.company.name).then((r) => r || Promise.reject(new Error('no space')))).catch(() => null);
+      if (space === 'created') note += ` Created the ${spaceKey} Confluence space.`;
+      else if (!space) {
+        note += ` The ${spaceKey} Confluence space could not be created, so the pages are left out.`;
         spaceKey = '';
       }
     }
@@ -1112,7 +1162,7 @@ resolver.define('loadDemo', async ({ payload, context }) => {
   };
 });
 resolver.define('getDemo', async ({ context }) => {
-  requireAdminModule(context);
+  if (context?.moduleKey !== ADMIN_MODULE && !(await isJiraAdmin())) throw new Error('Only a Jira admin can see demo loading.');
   return getDemoStatus();
 });
 resolver.define('getEvaluation', async ({ context }) => {
@@ -1403,6 +1453,20 @@ export function cleanEvalResult(b) {
 
 // Scripts (eval:score) sign each request: X-Skeptic-Timestamp and X-Skeptic-Signature = hex
 // HMAC-SHA256(secret, "<timestamp>.<body>"), valid for five minutes, so a captured request can't be replayed.
+// The public web trigger. It answers with one of a fixed set of responses declared in the manifest (a
+// "static" web trigger), so it can never send data out of Atlassian; that keeps the app eligible for Runs on
+// Atlassian. The details of each request (and the reason a review was refused) go to the Health tab.
+export const INTAKE_STATUSES = [200, 202, 400, 401, 404, 405, 409, 422, 500];
+export async function intake(request) {
+  let status = 500;
+  try {
+    status = (await intakeReply(request)).statusCode;
+  } catch (e) {
+    await recordError('intake', { code: 'HTTP 500', message: clip(String(e?.message || e), 200) }).catch(() => {});
+  }
+  return { outputKey: `http-${INTAKE_STATUSES.includes(status) ? status : 500}` };
+}
+
 // Jira automation can't compute a signature, so it sends the secret itself; its runs are also bound to
 // the evidence pack of the same session, which makes a replayed run useless.
 export function signatureOk(request, secret, now = Date.now()) {
@@ -1413,7 +1477,8 @@ export function signatureOk(request, secret, now = Date.now()) {
   return safeEqual(sig, expected);
 }
 
-export async function intake(request) {
+// The full answer, with details: used by the tests. The public web trigger below returns only fixed answers.
+export async function intakeReply(request) {
   if (String(request?.method || 'POST').toUpperCase() !== 'POST') return reply(405, { error: 'Use POST.' });
   const secret = await getIntakeSecret();
   const signed = !!header(request, 'x-skeptic-signature');
@@ -1479,3 +1544,4 @@ export async function intake(request) {
   const r = await acceptRun({ target, tk, run: runs[0], runs, runNumber: body.run, settings });
   return reply(r.status, r.body);
 }
+export { runRules as runRulesForTest } from './lib/rules';

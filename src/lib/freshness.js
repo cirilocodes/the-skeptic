@@ -16,7 +16,8 @@ import { titleTerms } from './subject';
 
 // Bump whenever a change to matching or checking could change which objections are raised.
 // 1: before versions were recorded. 2: subject rule, ranking and carry-over check (30 Nov 2026).
-export const ENGINE_VERSION = 2;
+// 3: owner workload judged against the team's normal load (5 Dec 2026).
+export const ENGINE_VERSION = 3;
 export const DRAFT_MAX_DAYS = 30;
 export const REVIEW_OLD_DAYS = 90;
 const DAY_MS = 86400000;

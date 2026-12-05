@@ -457,6 +457,30 @@ section('H. Dashboard');
 }
 
 // ------------------------------------------------------------------------------------------------
+section('H2. An empty dashboard offers a Jira admin the demo in one click');
+{
+  const kv = globalThis.__kvs;
+  const stash = [...kv.entries()].filter(([k]) => k.startsWith('review:'));
+  for (const [k] of stash) kv.delete(k);
+  delete globalThis.__ui.element;
+  await import(`./.ui-dashboard.mjs?${Date.now()}`);
+  site.me = 'u4';
+  const a = await mount(globalThis.__ui.element, { accountId: 'u4' }, 'dashboard/empty-admin');
+  const ta = pageText(a);
+  check('an admin sees the demo starter with a Load button and the five companies', /Try it with a demo company/.test(ta) && buttons(a, 'Load Kestrel Freight').length === 1 && (all(a.root, 'Select').find((x) => x.props.inputId === 'demoPick')?.props.options || []).length === 5, ta.slice(0, 300));
+  check('it says the Skeptic creates the project and space', /creates the project and space/.test(ta));
+  a.unmount();
+  site.me = 'u1';
+  delete globalThis.__ui.element;
+  await import(`./.ui-dashboard.mjs?${Date.now()}`);
+  const u = await mount(globalThis.__ui.element, { accountId: 'u1' }, 'dashboard/empty-user');
+  const tu = pageText(u);
+  check('someone who is not an admin sees no Load button, and who to ask', buttons(u, 'Load Kestrel Freight').length === 0 && /Ask a Jira admin/.test(tu));
+  u.unmount();
+  for (const [k, v] of stash) kv.set(k, v);
+}
+
+// ------------------------------------------------------------------------------------------------
 section('I. Admin page');
 {
   delete globalThis.__ui.element;

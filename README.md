@@ -6,20 +6,22 @@
 
 Built for Atlassian Codegeist 2026.
 
-## For judges: try it in about 10 minutes
+## For judges: try it in about 15 minutes
 
-You need a Jira site with Rovo turned on (the free developer site does not include Rovo; a Standard or Premium trial does) and Jira admin rights.
+You need a Jira site with Rovo, where you are a Jira admin. The free developer site has no Rovo; a Forge demo site (`forge site provision`) or a Jira Standard or Premium trial does.
 
-1. **Install** from the installation link on the Devpost page, for Jira and Confluence.
-2. **Load the demo.** Apps → The Skeptic → **Load demo data** (about a minute).
-3. **Switch on background reviews** on the same dashboard. No automation rule or API key is needed.
-4. **Create a risky plan.** In project HV, create an Epic such as "Bring back self-order tablets for the terrace tables". Within about 15 seconds the Skeptic panel shows a draft review that cites past items.
-5. **Run a full review.** Click **Review now** in the panel or the issue sidebar (expand "The Skeptic" if it is collapsed). Send the message Rovo chat opens with. The review lands in about a minute and the panel updates by itself.
-6. **Try to start it.** Move the Epic to In Progress. The Skeptic moves it back within seconds and comments with what is open.
-7. **Answer the objections** in the panel: point to where the plan covers it, link an item that settles it, or accept the risk with a reason. A link that does not address the objection is refused.
+1. **Install** from the installation link on the Devpost page. Choose your site and **tick Confluence as well** (it is unticked by default). Installing takes a minute or two. If Jira first asks "What kind of work do you do?", pick any answer.
+2. **Open the dashboard.** In Jira's left sidebar: **Apps → The Skeptic**.
+3. **Load a demo company.** On the dashboard, click **Load Kestrel Freight**. The Skeptic creates a KF project and a KF Confluence space and fills them with five years of a logistics company's work: epics, incidents, risks, retros and decision records. It takes under four minutes; the dashboard follows along, then links three plans and says what each should show. Use those links: plan keys differ from site to site. Background reviews are on from the start; there is nothing to set up. If the dashboard already shows reviews (a fresh Forge demo site includes Atlassian's sample projects, which the Skeptic may review), load the demo from **App settings → Demo data** instead.
+4. **Open "Add live chat to the mobile app".** The Skeptic panel (the apps button under the title) already holds a draft written from history, without AI, citing the abandoned live chat epic, its incident and its decision record.
+5. **Run a full review.** Click **Review now** (in the panel, or in the work item sidebar under "The Skeptic"). Rovo chat opens with the Skeptic chosen and the plan as context, and starts by itself. The review lands in about 30 seconds (a critical objection citing decision DEC-014, a high one citing the open legal review of chat transcripts) and the panel updates by itself.
+6. **Try to start it.** Move the plan to In Progress. The Skeptic moves it back within seconds and comments with what is still open.
+7. **Answer the objections** in the panel: point to where the plan covers it, link an item that settles it, or accept the risk with a reason. A link that does not deal with the objection is refused, with the reason.
 8. **Start again.** With nothing serious open, the move to In Progress stays.
 
-The settings page is under **Apps → The Skeptic → ⋯ → App settings** in the left sidebar. If something looks stuck, its **Health** tab shows each part's status and the last errors. A plan that resembles nothing in the history gets no draft; that is intended.
+Then try the other two plans: one should get exactly one objection, and "Night-time colour scheme for the driver app" nothing at all. Or write your own epic in KF that repeats a past mistake.
+
+The settings page is under **Apps → The Skeptic → ⋯ → App settings**. Its **Health** tab shows each part's status and the last errors, and **Index and evaluation → Measure precision** runs the 40-plan labelled test on your site.
 
 Every company relearns the same lessons. The live chat that failed because nobody staffed the evenings comes back two years later under a new product manager, and the retro that explained why is buried in Confluence. The Skeptic reads that history before you commit. It finds the abandoned epic, the decision record, the incident and the open risk. It objects with a citation for every point and says what would change its mind. Then it makes sure the objection is answered with substance before the plan can start.
 
@@ -30,7 +32,7 @@ Every company relearns the same lessons. The live chat that failed because nobod
 - **Severity is computed, not guessed.** The agent scores impact, likelihood, reversibility and existing mitigation. Code combines those with the age of the evidence and what the Skeptic has learned, and rates each objection low, medium, high or critical.
 - **Three independent passes, majority vote.** An objection survives only if most passes raise it. A lone objection becomes a "worth asking" question instead.
 - **An advocate pass.** If the plan already deals with an objection, and the quoted sentence really is in the plan, the objection moves to "already covered".
-- **Exact rules.** Freeze windows, open blockers and overloaded owners are checked by code.
+- **Exact rules.** Freeze windows, open blockers and overloaded owners are checked by code. An owner counts as overloaded only when they carry more than the limit *and* clearly more than others on the same project, so a site where everyone has hundreds of open items does not flag every plan.
 - **A layered gate.** Answers are graded, and empty or generic ones get one rebuttal. A second weak answer escalates the objection. What an objection needs depends on its severity:
   - **Low:** the author resolves it.
   - **Medium:** proof is needed: linked evidence, a mitigation task with an owner and due date, a plan change, or the sentence in the plan that already covers it.
@@ -86,7 +88,7 @@ without it.
 
 ```
 npm install
-npm test          # 665 checks in six suites, no Atlassian site needed
+npm test          # 687 checks in six suites, no Atlassian site needed
 forge deploy
 forge install --upgrade   # Jira, then Confluence
 ```

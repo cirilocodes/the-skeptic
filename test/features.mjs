@@ -26,7 +26,7 @@ const check = (name, cond, detail) => {
 const R = (fn, payload, context) => app.handler({ call: { functionKey: fn }, payload: payload || {}, context });
 const ctxFor = (issue, accountId = 'u1') => ({ accountId, extension: { issue: { id: issue.id, key: issue.key } } });
 const ADMIN = { accountId: 'u4', moduleKey: 'skeptic-admin' };
-const post = async (body, s) => app.intake({ method: 'POST', headers: { 'X-Skeptic-Secret': [s] }, body: JSON.stringify(body) });
+const post = async (body, s) => app.intakeReply({ method: 'POST', headers: { 'X-Skeptic-Secret': [s] }, body: JSON.stringify(body) });
 const findRef = (ev, title) => {
   for (const list of ['pastPlans', 'incidents', 'openRisks', 'confluencePages'])
     for (const x of ev[list] || []) if (String(x.title).includes(title)) return x.ref;
@@ -134,17 +134,17 @@ section('4. Fast automation: one agent step, three passes in one reply');
   const bad = await post({ issueKey: p4.key, run: 1, response: 'Sorry, I could not do that.' }, secret);
   const h2 = await R('getHealth', {}, ADMIN);
   check('a reply with no JSON is refused and logged with the reason', bad.statusCode === 422 && h2.errors.some((e) => e.where === 'intake' && /no JSON review/.test(e.message)));
-  const raw = await app.intake({ method: 'POST', headers: { 'X-Skeptic-Secret': [secret] }, queryParameters: { issueKey: [p4.key], run: ['all'] }, body: JSON.stringify({ runs: [pass(4), pass(5), pass(3)] }) });
+  const raw = await app.intakeReply({ method: 'POST', headers: { 'X-Skeptic-Secret': [secret] }, queryParameters: { issueKey: [p4.key], run: ['all'] }, body: JSON.stringify({ runs: [pass(4), pass(5), pass(3)] }) });
   KVS.delete?.('health:seen');
   const raw2Plan = site.addIssue({ summary: 'Evening chat for drivers', text: ['Open an evening live chat channel for drivers, answered by dispatch.'], reporter: 'u1' });
   globalThis.__sim.noUser = true;
   await app.findEvidence({ planKey: raw2Plan.key, searchTerms: 'live chat, evening chat' }, {});
   globalThis.__sim.noUser = false;
-  const raw2 = await app.intake({ method: 'POST', headers: { 'X-Skeptic-Secret': [secret] }, queryParameters: { issueKey: [raw2Plan.key], run: ['all'] }, body: JSON.stringify({ runs: [pass(4), pass(5), pass(3)] }) });
+  const raw2 = await app.intakeReply({ method: 'POST', headers: { 'X-Skeptic-Secret': [secret] }, queryParameters: { issueKey: [raw2Plan.key], run: ['all'] }, body: JSON.stringify({ runs: [pass(4), pass(5), pass(3)] }) });
   const seenNow = (await R('getHealth', {}, ADMIN)).seen?.intake;
   check('a whole-body reply counts as the rule working (health shows it, the checklist item can turn done)', raw2.statusCode === 200 && !!seenNow, { status: raw2.statusCode, seenNow });
   check('the rule can send the agent reply as the whole body, with the plan and run in the URL', raw.statusCode === 200, raw.body);
-  const wrapped = await app.intake({ method: 'POST', headers: { 'X-Skeptic-Secret': [secret] }, queryParameters: { issueKey: [p4.key], run: ['all'] }, body: `Here is the review: ${JSON.stringify({ runs: [pass(4), pass(5), pass(3)] })}` });
+  const wrapped = await app.intakeReply({ method: 'POST', headers: { 'X-Skeptic-Secret': [secret] }, queryParameters: { issueKey: [p4.key], run: ['all'] }, body: `Here is the review: ${JSON.stringify({ runs: [pass(4), pass(5), pass(3)] })}` });
   check('a reply with a sentence around the JSON still works', wrapped.statusCode === 200, wrapped.body);
   const empty = await post({ issueKey: p4.key, run: 'all', response: '' }, secret);
   const h4 = await R('getHealth', {}, ADMIN);
@@ -367,13 +367,13 @@ section('12. Signed requests, retention, CSV export, service-management incident
   const body = JSON.stringify({ kind: 'eval-result', precision: 90, recall: 95, plans: 40 });
   const ts = String(Math.floor(Date.now() / 1000));
   const sig = createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex');
-  const ok = await app.intake({ method: 'POST', headers: { 'X-Skeptic-Timestamp': [ts], 'X-Skeptic-Signature': [`sha256=${sig}`] }, body });
+  const ok = await app.intakeReply({ method: 'POST', headers: { 'X-Skeptic-Timestamp': [ts], 'X-Skeptic-Signature': [`sha256=${sig}`] }, body });
   check('a correctly signed request is accepted without sending the secret', ok.statusCode === 200, ok);
   const old = String(Math.floor(Date.now() / 1000) - 600);
   const oldSig = createHmac('sha256', secret).update(`${old}.${body}`).digest('hex');
-  const replay = await app.intake({ method: 'POST', headers: { 'X-Skeptic-Timestamp': [old], 'X-Skeptic-Signature': [`sha256=${oldSig}`] }, body });
+  const replay = await app.intakeReply({ method: 'POST', headers: { 'X-Skeptic-Timestamp': [old], 'X-Skeptic-Signature': [`sha256=${oldSig}`] }, body });
   check('a signed request older than five minutes is refused (no replays)', replay.statusCode === 401);
-  const tampered = await app.intake({ method: 'POST', headers: { 'X-Skeptic-Timestamp': [ts], 'X-Skeptic-Signature': [`sha256=${sig}`] }, body: body.replace('90', '99') });
+  const tampered = await app.intakeReply({ method: 'POST', headers: { 'X-Skeptic-Timestamp': [ts], 'X-Skeptic-Signature': [`sha256=${sig}`] }, body: body.replace('90', '99') });
   check('a changed body breaks the signature', tampered.statusCode === 401);
   check('evidence packs expire after a week', globalThis.__kvsTtl?.[`evidence:${plan.id}`]?.value === 7, globalThis.__kvsTtl?.[`evidence:${plan.id}`]);
   const ins = await R('getInsights', {}, { accountId: 'u1' });
@@ -776,6 +776,53 @@ section('23. Old reviews never keep blocking with what today\'s checks would not
   check('a draft over 30 days old is stale', F.draftIsStale({ draft: true, state: 'active', madeWith: F.ENGINE_VERSION, createdAt: new Date(Date.now() - 31 * 86400000).toISOString() }));
   check('a current draft is not', !F.draftIsStale({ draft: true, state: 'active', madeWith: F.ENGINE_VERSION, createdAt: new Date().toISOString() }));
   check('a recent full review has no age note', F.ageNote({ draft: false, state: 'active', createdAt: new Date().toISOString() }) === null);
+}
+
+// ------------------------------------------------------------------------------------------------
+section('24. The intake URL cannot send data out (Runs on Atlassian)');
+{
+  const fs = await import('node:fs');
+  const man = fs.readFileSync(new URL('../manifest.yml', import.meta.url), 'utf8');
+  const block = man.slice(man.indexOf('- key: skeptic-intake'), man.indexOf('consumer:'));
+  check('the web trigger is static', /type: static/.test(block) && !/type: dynamic/.test(block));
+  check('the manifest asks for the scope Jira requires to create a project (manage:jira-configuration)', /- manage:jira-configuration\n/.test(man), null);
+  const declared = [...block.matchAll(/- key: (http-\d{3})/g)].map((m) => m[1]);
+  check('every answer the intake can give is declared in the manifest', app.INTAKE_STATUSES.every((c) => declared.includes(`http-${c}`)), declared);
+  const wrong = await app.intake({ method: 'POST', headers: { 'X-Skeptic-Secret': ['nope'] }, body: '{}' });
+  check('a wrong secret gets the fixed 401 answer, nothing else', JSON.stringify(wrong) === JSON.stringify({ outputKey: 'http-401' }), wrong);
+  const get = await app.intake({ method: 'GET', headers: {}, body: '' });
+  check('a GET gets the fixed 405 answer', get.outputKey === 'http-405', get);
+}
+
+section('25. Owner workload is judged against the team, not a fixed number');
+{
+  // Atlassian's sample data on a fresh demo site: every owner carries well over a thousand open items.
+  const owners = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
+  const load = { a1: 1300, a2: 1250, a3: 1400, a4: 1100, a5: 1350, a6: 1280, busy: 40, calm: 3 };
+  const fake = (counts, inProject) => (product, path, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : {};
+    if (path.startsWith('/rest/api/3/search/approximate-count')) {
+      const who = (body.jql.match(/assignee = "([^"]+)"/) || [])[1];
+      return { status: 200, body: { count: counts[who] ?? 0 } };
+    }
+    if (path.startsWith('/rest/api/3/search/jql')) return { status: 200, body: { issues: inProject.map((a, i) => ({ id: String(i), fields: { assignee: { accountId: a } } })) } };
+    return { status: 404, body: {} };
+  };
+  const plan = (who, key) => ({ type: 'issue', id: '1', key, assigneeAccountId: who, assigneeName: who, links: [] });
+  const settings = { overloadThreshold: 15, freezeWindows: [] };
+  const before = globalThis.__sim.respond;
+  globalThis.__sim.respond = fake(load, owners);
+  const busySite = await app.runRulesForTest({ target: plan('a1', 'MOBL-1'), settings, siteUrl: 'https://x' });
+  check('when everyone carries 1,100-1,400 open items, a plan owned by one of them is not flagged', !busySite.findings.some((f) => f.rule === 'load'), busySite.findings);
+  check('and the check says what is normal there', busySite.checks.some((c) => c.rule === 'load' && c.result === 'ok' && /typically carry/.test(c.detail)), busySite.checks);
+  globalThis.__sim.respond = fake(load, ['calm', 'a9', 'a8']);
+  const counts2 = { ...load, a9: 4, a8: 2 };
+  globalThis.__sim.respond = fake(counts2, ['calm', 'a9', 'a8']);
+  const real = await app.runRulesForTest({ target: plan('busy', 'OPS-7'), settings, siteUrl: 'https://x' });
+  const f = real.findings.find((x) => x.rule === 'load');
+  check('an owner with 40 open items where others carry 2-4 is still flagged', !!f, real.findings);
+  check('and the objection says what is normal for the team', /others in OPS typically carry 3/.test(f?.claim || ''), f?.claim);
+  globalThis.__sim.respond = before;
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

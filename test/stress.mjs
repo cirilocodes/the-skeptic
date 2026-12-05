@@ -201,7 +201,7 @@ section('4. Concurrency');
   globalThis.__sim.noUser = false;
   const E = findRef(ev, 'In-app live chat');
   const run = JSON.stringify({ assumptions: [{ id: 'A1', text: 'Support staffs the chat', section: 1 }], objections: [{ assumption: 'A1', ref: E, claim: CLAIM, strength: 'precedent', impact: 4, likelihood: 4, reversibility: 3, mitigation: 0 }] });
-  const post = (n) => app.intake({ method: 'POST', headers: { 'x-skeptic-secret': s }, body: JSON.stringify({ issueKey: target.key, run: n, response: run }) });
+  const post = (n) => app.intakeReply({ method: 'POST', headers: { 'x-skeptic-secret': s }, body: JSON.stringify({ issueKey: target.key, run: n, response: run }) });
   const before = site.comments.filter((c) => c.issue === target.key && /The Skeptic:/.test(c.text)).length;
   const results = await Promise.all([post(1), post(2), post(3), post(3)]);
   const saved = results.filter((r) => r.statusCode === 200 && JSON.parse(r.body).saved).length;

@@ -211,6 +211,12 @@ export function createSite(opts = {}) {
         const acc = path.match(/accountId=([^&]+)/)[1];
         return ok(userCanSeeIssue(site.byKey.get(key), acc) ? [{ accountId: acc }] : []);
       }
+      if (path === '/rest/api/3/project' && method === 'POST') {
+        if (site.noProjectCreate) return { ok: false, status: 403, body: { errorMessages: ['You do not have permission to create projects.'] } };
+        site.extraProjects = [...(site.extraProjects || []), body.key];
+        (site.created ||= []).push({ type: 'project', ...body });
+        return ok({ id: '10900', key: body.key }, 201);
+      }
       mm = m(/\/rest\/api\/3\/project\/([^/?]+)/);
       if (mm) return mm[1] === project || (site.extraProjects || []).includes(mm[1]) ? ok({ key: mm[1], name: mm[1] === project ? projectName : mm[1], lead: { accountId: 'u3' } }) : nf();
       if (path.startsWith('/rest/api/3/issueLink')) {
@@ -302,6 +308,12 @@ export function createSite(opts = {}) {
 
     if (product === 'confluence') {
       if (!withConfluence) return nf();
+      if (path === '/wiki/api/v2/spaces' && method === 'POST') {
+        if (site.noSpaceCreate) return { ok: false, status: 403, body: { message: 'Not allowed' } };
+        site.spaces = [...(site.spaces || ['KF']), body.key];
+        (site.created ||= []).push({ type: 'space', ...body });
+        return ok({ id: '990', key: body.key }, 200);
+      }
       if (path.startsWith('/wiki/api/v2/spaces')) {
         const keys = (path.match(/[?&]keys=([^&]+)/) || [])[1];
         const spaces = (site.spaces || ['KF']).map((k, n) => ({ id: String(77 + n), key: k }));

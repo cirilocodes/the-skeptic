@@ -80,9 +80,11 @@ for (const d of COMPANIES) {
 
 section(`3. Load ${kestrel.company.name}`);
 {
-  check('a project that does not exist is refused with what to do', /Create it first/.test((await fails(() => R('loadDemo', { company: 'kestrel', projectKey: 'NOPE' }, ADMIN))) || ''));
+  site.noProjectCreate = true;
+  check('a project that does not exist and cannot be created is refused with what to do', /Create an empty project with key NOPE/.test((await fails(() => R('loadDemo', { company: 'kestrel', projectKey: 'NOPE' }, ADMIN))) || ''));
+  site.noProjectCreate = false;
   check('an unknown company is refused, naming all five', /Kestrel Freight, Pinecrest Apps, Harbour & Vine, Brightwell Learning, Sunfield Energy/.test((await fails(() => R('loadDemo', { company: 'acme', projectKey: 'KF' }, ADMIN))) || ''));
-  check('loading is admin-only', /admin page/.test((await fails(() => R('loadDemo', { company: 'kestrel', projectKey: 'KF' }, { accountId: 'u1', moduleKey: 'skeptic-panel' }))) || ''));
+  check('loading is admin-only', /Only a Jira admin/.test((await fails(() => R('loadDemo', { company: 'kestrel', projectKey: 'KF' }, { accountId: 'u1', moduleKey: 'skeptic-panel' }))) || ''));
   const r = await R('loadDemo', { company: 'kestrel', projectKey: 'KF', spaceKey: 'KF' }, ADMIN);
   check('loading starts in the background and says how long it takes', r.status.state === 'running' && /about five minutes/.test(r.message), r);
   await settle();
@@ -113,8 +115,10 @@ section(`3. Load ${kestrel.company.name}`);
   await R('loadDemo', { company: 'kestrel', projectKey: 'KF', spaceKey: 'KF' }, ADMIN);
   await settle();
   check('loading again repairs an item left in the wrong status, without repeating comments', lost.fields.status.statusCategory.key === 'done' && site.comments.length === commentsBefore, [lost.fields.status, site.comments.length - commentsBefore]);
+  site.noSpaceCreate = true;
   const noSpace = await R('loadDemo', { company: 'kestrel', projectKey: 'KF', spaceKey: 'ZZ' }, ADMIN);
-  check('a missing space is reported, not fatal', /no Confluence space ZZ/.test(noSpace.message));
+  site.noSpaceCreate = false;
+  check('a space that is missing and cannot be created is reported, not fatal', /ZZ Confluence space could not be created/.test(noSpace.message), noSpace.message);
   await settle();
 }
 
@@ -292,6 +296,71 @@ section('10. Several loads asked for at once run one company at a time, in small
   const finishes = jobs.filter((b) => b.type === 'demo-finish');
   check('follow-ups go ten items to a job, not one job per item', finishes.length > 0 && finishes.every((b) => (b.items || []).length <= 10) && finishes.length <= Math.ceil((itemCount(harbourvine) + itemCount(brightwell)) / 10) + 2, finishes.length);
   check('and each batch is indexed in one job', jobs.filter((b) => b.type === 'index-issues').length === finishes.length && !jobs.some((b) => b.type === 'index-issue'));
+  globalThis.__sim.respond = (...a) => site.respond(...a);
+}
+
+section('11. On a brand-new site, Load demo creates the project and space itself');
+{
+  const blank = createSite({ history: false, plans: false, extraTypes: [{ id: '10009', name: 'Incident', hierarchyLevel: 0 }, { id: '10010', name: 'Initiative', hierarchyLevel: 1 }] });
+  blank.extraProjects = [];
+  blank.spaces = [];
+  blank.me = 'u4';
+  globalThis.__sim.respond = (...a) => blank.respond(...a);
+  // From the dashboard (not the settings page), by a Jira admin, with no keys typed: the company's own keys.
+  const r = await R('loadDemo', { company: 'harbourvine' }, { accountId: 'u4', moduleKey: 'skeptic-dashboard' });
+  const made = blank.created || [];
+  check('a missing project is created, with the admin as its lead', made.some((x) => x.type === 'project' && x.key === 'HV' && x.leadAccountId === 'u4' && x.projectTypeKey === 'software'), made);
+  check('a missing Confluence space is created', made.some((x) => x.type === 'space' && x.key === 'HV'), made);
+  check('the message says what was created', /Created the HV project/.test(r.message) && /Created the HV Confluence space/.test(r.message), r.message);
+  for (let i = 0; i < 3; i += 1) await settle();
+  const st = (await R('getDemo', {}, { accountId: 'u4', moduleKey: 'skeptic-dashboard' })).harbourvine;
+  check('and the demo loads into them', st.state === 'done' && st.pages > 0, { state: st.state, error: st.error, pages: st.pages });
+  const again = await R('loadDemo', { company: 'harbourvine' }, { accountId: 'u4', moduleKey: 'skeptic-dashboard' });
+  check('loading again reuses them, creating nothing new', (blank.created || []).length === made.length && !/Created/.test(again.message), again.message);
+
+  const noSpace = createSite({ history: false, plans: false, extraTypes: [{ id: '10009', name: 'Incident', hierarchyLevel: 0 }, { id: '10010', name: 'Initiative', hierarchyLevel: 1 }] });
+  noSpace.extraProjects = [];
+  noSpace.spaces = [];
+  noSpace.noSpaceCreate = true;
+  noSpace.me = 'u4';
+  globalThis.__sim.respond = (...a) => noSpace.respond(...a);
+  const r2 = await R('loadDemo', { company: 'brightwell' }, ADMIN);
+  check('if the space cannot be created, the demo still loads, without the pages, and says so', /could not be created, so the pages are left out/.test(r2.message), r2.message);
+
+  const noProject = createSite({ history: false, plans: false });
+  noProject.extraProjects = [];
+  noProject.noProjectCreate = true;
+  noProject.me = 'u4';
+  globalThis.__sim.respond = (...a) => noProject.respond(...a);
+  const e = await R('loadDemo', { company: 'sunfield' }, ADMIN).catch((err) => err);
+  check('if the project cannot be created, the reason is given with the manual fallback', /Could not create project SE.*Create an empty project with key SE/s.test(String(e?.message || e)), String(e?.message || e));
+
+  // A stale or missing personal consent (seen live after an upgrade added permissions): every write as the
+  // admin fails with NEEDS_AUTHENTICATION. The app creates the project and space itself, so no consent loop.
+  const authErr = () => Object.assign(new Error('NEEDS_AUTHENTICATION_ERR: Authentication Required'), { status: 401 });
+  const stale = createSite({ history: false, plans: false, extraTypes: [{ id: '10009', name: 'Incident', hierarchyLevel: 0 }, { id: '10010', name: 'Initiative', hierarchyLevel: 1 }] });
+  stale.extraProjects = [];
+  stale.spaces = [];
+  stale.me = 'u4';
+  globalThis.__sim.respond = (product, path, opts, who) => {
+    if (who === 'user' && opts?.method === 'POST') throw authErr();
+    return stale.respond(product, path, opts, who);
+  };
+  const r3 = await R('loadDemo', { company: 'harbourvine' }, { accountId: 'u4', moduleKey: 'skeptic-dashboard' });
+  check('with no personal consent, the app still creates the project and space and loads', /Created the HV project/.test(r3.message) && /Created the HV Confluence space/.test(r3.message), r3.message);
+  globalThis.__sim.respond = (product, path, opts, who) => {
+    if (who === 'user' && opts?.method === 'POST') throw authErr();
+    if (who === 'app' && opts?.method === 'POST' && String(path).endsWith('/rest/api/3/project')) return { status: 403, body: { errorMessages: ['No permission.'] } };
+    return noProject.respond(product, path, opts, who);
+  };
+  noProject.noProjectCreate = false;
+  const e3 = await R('loadDemo', { company: 'sunfield' }, ADMIN).catch((err) => err);
+  check('if neither the app nor the admin can create it, the admin gets the manual fallback, not a consent screen', /Create an empty project with key SE/.test(String(e3?.message || e3)) && !/NEEDS_AUTHENTICATION/.test(String(e3?.message || e3)), String(e3?.message || e3));
+
+  globalThis.__sim.respond = (...a) => blank.respond(...a);
+  blank.me = 'u1';
+  const e2 = await R('loadDemo', { company: 'kestrel' }, { accountId: 'u1', moduleKey: 'skeptic-dashboard' }).catch((err) => err);
+  check('someone who is not a Jira admin cannot load a demo from the dashboard', /Only a Jira admin/.test(String(e2?.message || e2)), String(e2?.message || e2));
   globalThis.__sim.respond = (...a) => site.respond(...a);
 }
 

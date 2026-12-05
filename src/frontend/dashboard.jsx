@@ -28,7 +28,7 @@ import ForgeReconciler, {
   xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
-import { Brand, card, plural, seconds, SEVERITY_LOOK, VERDICT_LOOK } from './shared';
+import { Brand, card, DEMO_INFO, plural, seconds, SEVERITY_LOOK, VERDICT_LOOK } from './shared';
 
 // Soft, friendly surfaces: pastel tiles, light grey cards, no hard borders or shadows. UI Kit allows only
 // the standard corner radius, so softness comes from colour and spacing instead.
@@ -120,6 +120,103 @@ function Override({ o, onReviewed }) {
   );
 }
 
+// The first thing a new Jira admin sees: one click loads a demo company (the Skeptic creates its project and
+// space), the page follows the load, and links the three plans to try, with what each should show.
+function DemoStarter({ siteUrl }) {
+  const [company, setCompany] = useState('kestrel');
+  const [status, setStatus] = useState(null);
+  const [note, setNote] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const info = DEMO_INFO[company];
+  useEffect(() => {
+    invoke('getDemo')
+      .then((d) => {
+        const found = Object.entries(d || {}).find(([, s]) => s?.state === 'running') || Object.entries(d || {}).find(([, s]) => s?.state === 'done');
+        if (found) {
+          setCompany(found[0]);
+          setStatus(found[1]);
+        }
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (status?.state !== 'running') return undefined;
+    const t = setTimeout(() => {
+      invoke('getDemo')
+        .then((d) => setStatus(d?.[company] || status))
+        .catch(() => {});
+    }, 15000);
+    return () => clearTimeout(t);
+  }, [status, company]);
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await invoke('loadDemo', { company });
+      setStatus(r.status);
+      setNote(r.message);
+    } catch (e) {
+      setError(e.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Box xcss={panel}>
+      <Stack space="space.150">
+        <Heading size="small">Try it with a demo company</Heading>
+        <Text>
+          Loads five years of a fictional company's work (epics, incidents, risks and Confluence decision records) and three plans to review. The Skeptic
+          creates the project and space for it. It takes about five minutes; this page follows along.
+        </Text>
+        {status?.state === 'running' ? (
+          <Inline space="space.100" alignBlock="center">
+            <Spinner size="small" label="Loading" />
+            <Text>{`${info.name}: ${status.step || 'loading'}…`}</Text>
+          </Inline>
+        ) : status?.state === 'done' ? (
+          <Stack space="space.075">
+            <Text>
+              <Strong>{`${info.name} is ready.`}</Strong> Open each plan and look at the Skeptic panel (the apps button under the title):
+            </Text>
+            {Object.entries(status.plans || {}).map(([k, key]) => (
+              <Text key={k}>
+                <Link href={`${siteUrl}/browse/${key}`} openNewTab>
+                  {key}
+                </Link>
+                {`: ${info.plans[k] || ''}.`}
+              </Text>
+            ))}
+          </Stack>
+        ) : (
+          <Inline space="space.100" alignBlock="end" shouldWrap>
+            <Stack space="space.050">
+              <Label labelFor="demoPick">Demo company</Label>
+              <Select
+                inputId="demoPick"
+                options={Object.entries(DEMO_INFO).map(([value, d]) => ({ label: d.name, value }))}
+                value={{ label: info.name, value: company }}
+                onChange={(o) => setCompany(o?.value || 'kestrel')}
+              />
+            </Stack>
+            <Button appearance="primary" isDisabled={busy} onClick={start}>
+              {busy ? 'Starting…' : `Load ${info.name}`}
+            </Button>
+          </Inline>
+        )}
+        {status?.state === 'failed' ? <Text>{`The last load failed: ${status.error || 'unknown reason'}. Try again.`}</Text> : null}
+        {note && status?.state !== 'done' ? <Text>{note}</Text> : null}
+        {error ? (
+          <SectionMessage appearance="error">
+            <Text>{error}</Text>
+          </SectionMessage>
+        ) : null}
+      </Stack>
+    </Box>
+  );
+}
+
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -172,8 +269,13 @@ function App() {
       <EmptyState
         header="No reviews yet"
         headingLevel={2}
-        description="Open a plan (an epic or initiative) and choose Review now in the Skeptic panel, or ask the Skeptic in Rovo chat. Reviews, objections, approvals and the risk ledger appear here, filtered to what you can see. Trying it out? A Jira admin can load one of five demo companies, each with years of history and three plans to review, from The Skeptic settings → Demo data."
+        description={
+          data.canAdmin
+            ? 'Every new or edited plan (an epic or initiative) is checked against your history automatically, and Review now in the Skeptic panel asks Rovo for a full review. Reviews, objections and approvals appear here.'
+            : 'Open a plan (an epic or initiative) and choose Review now in the Skeptic panel, or ask the Skeptic in Rovo chat. Reviews, objections, approvals and the risk ledger appear here, filtered to what you can see. Trying it out? Ask a Jira admin to load a demo company from this page.'
+        }
       />
+      {data.canAdmin ? <DemoStarter siteUrl={data.siteUrl || ''} /> : null}
       </Stack>
     );
 

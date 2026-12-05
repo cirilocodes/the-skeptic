@@ -1,12 +1,16 @@
 // Deterministic rules: exact checks that need no AI and cannot be argued with.
 //   freeze  - the plan's due date (or earliest fix-version release) falls inside a configured freeze window
 //   blocker - the plan "is blocked by" a work item that is not done
-//   load    - the plan's owner already has more open work than the configured threshold
+//   load    - the plan's owner already has more open work than the configured threshold AND clearly more than
+//             is normal for the team (twice the median of other owners in the project), so a site where
+//             everyone carries hundreds of open items does not flag every plan
 // Each finding becomes an objection with a C ref. Each check is also reported as "checked", so a
 // review with no objections still shows what was looked at.
+import { route } from '@forge/api';
+import { kvs } from '@forge/kvs';
 import { approxCount } from './profile';
 import { visibleIssues } from './evidence';
-import { appClient } from './http';
+import { appClient, json, JSON_HEADERS } from './http';
 import { plural } from './text';
 
 export function freezeClash(dueDate, windows) {
@@ -19,6 +23,35 @@ export function openBlockers(links) {
   return (links || []).filter(
     (l) => l.direction === 'inward' && (/^blocks$/i.test(l.type) || /blocked by/i.test(l.inward)) && l.statusCategory !== 'done' && l.key,
   );
+}
+
+// What a normal open load looks like in this project: the median open count of up to five other recent owners.
+// Cached for an hour per project. Null when it cannot be worked out (the threshold alone then decides).
+const NORM_TTL_MS = 60 * 60 * 1000;
+export async function teamNorm(projectKey, ownerId) {
+  if (!projectKey) return null;
+  const key = `load-norm:${projectKey}`;
+  const cached = await kvs.get(key).catch(() => null);
+  if (cached && Date.now() - cached.at < NORM_TTL_MS) return cached.norm;
+  let norm = null;
+  try {
+    const c = appClient();
+    const data = await json(
+      await c.jira(route`/rest/api/3/search/jql`, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ jql: `project = "${projectKey}" AND assignee is not EMPTY AND statusCategory != Done ORDER BY updated DESC`, fields: ['assignee'], maxResults: 100 }),
+      }),
+      'team load',
+    );
+    const others = [...new Set((data.issues || []).map((i) => i.fields?.assignee?.accountId).filter((a) => a && a !== ownerId))].slice(0, 5);
+    const counts = (await Promise.all(others.map((a) => approxCount(c, `assignee = "${a}" AND statusCategory != Done`)))).filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
+    if (counts.length >= 2) norm = counts[Math.floor((counts.length - 1) / 2)];
+  } catch {
+    norm = null;
+  }
+  await kvs.set(key, { norm, at: Date.now() }).catch(() => {});
+  return norm;
 }
 
 export async function runRules({ target, settings, reader, siteUrl }) {
@@ -84,14 +117,17 @@ export async function runRules({ target, settings, reader, siteUrl }) {
     const n = await approxCount(appClient(), `assignee = "${ownerId}" AND statusCategory != Done`);
     if (n === null) checks.push({ rule: 'load', label: 'Owner workload', result: 'skipped', detail: 'Could not count open work.' });
     else {
-      const over = n > settings.overloadThreshold;
-      checks.push({ rule: 'load', label: 'Owner workload', result: over ? 'flag' : 'ok', detail: `${plural(n, 'open item')}; threshold ${settings.overloadThreshold}.` });
+      const projectKey = String(target.key || '').split('-')[0] || target.projectKey || null;
+      const norm = n > settings.overloadThreshold ? await teamNorm(projectKey, ownerId) : null;
+      const over = n > settings.overloadThreshold && !(Number.isFinite(norm) && n <= norm * 2);
+      const normNote = Number.isFinite(norm) ? `; others in ${projectKey} typically carry ${norm}` : '';
+      checks.push({ rule: 'load', label: 'Owner workload', result: over ? 'flag' : 'ok', detail: `${plural(n, 'open item')}; threshold ${settings.overloadThreshold}${normNote}.` });
       if (over)
         add({
           rule: 'load',
           title: `Owner has ${n} open work items`,
           url: `${siteUrl}/issues/?jql=${encodeURIComponent(`assignee = "${ownerId}" AND statusCategory != Done`)}`,
-          claim: `${target.assigneeName || 'The owner'} already has ${n} open work items (the limit is ${settings.overloadThreshold}), so this plan competes for the same time.`,
+          claim: `${target.assigneeName || 'The owner'} already has ${n} open work items (the limit is ${settings.overloadThreshold}${Number.isFinite(norm) ? `, and others in ${projectKey} typically carry ${norm}` : ''}), so this plan competes for the same time.`,
           factors: { impact: 3, likelihood: 3, reversibility: 1, mitigation: 0 },
           satisfiedBy: 'Name a second owner, or close or hand over existing work.',
         });
